@@ -1326,13 +1326,11 @@ async function restaurarBorrador(d){
     toast(`Retomando: ya tienes ${yaGuardadas} foto(s) y ${_yaSubidas.facturas.length} soporte(s) guardados`, 'success');
   }
 
-  // Si ya tenía la ubicación, se vuelve directo al formulario: sigue donde iba.
-  if (d.geo) {
-    showScreen('screen-form');
-  } else {
-    solicitarGeo();
-    showScreen('screen-splash');
-  }
+  // Siempre se vuelve al formulario, no a la pantalla de GPS: sigue donde iba.
+  // Si le falta la ubicación, se pide en segundo plano.
+  if (!geo) solicitarGeo();
+  $('btn-start').textContent = 'Continuar registro →';
+  showScreen('screen-form');
   return true;
 }
 
@@ -2279,6 +2277,12 @@ function seleccionarActividad(id) {
   $('field-tipo-otro').style.display = 'none';
   renderFotos('generales');
   solicitarGeo();
+
+  // Si ya hay un borrador de esta persona, el botón continúa en vez de empezar
+  const previo = leerBorrador();
+  const hayBorrador = previo && impulsor && previo.cedula === impulsor.cedula && previo.plantillaId === id;
+  $('btn-start').textContent = hayBorrador ? 'Continuar registro →' : 'Comenzar registro →';
+
   showScreen('screen-splash');
 }
 
@@ -2503,7 +2507,13 @@ $('login-cedula').addEventListener('keypress', e=>{ if(e.key==='Enter') $('login
 $('login-nombre').addEventListener('keypress', e=>{ if(e.key==='Enter') hacerLogin(); });
 
 $('btn-retry').addEventListener('click', solicitarGeo);
-$('btn-start').addEventListener('click', ()=>{
+$('btn-start').addEventListener('click', async ()=>{
+  // Si hay un borrador de esta persona, se retoma en vez de empezar de cero
+  const d = leerBorrador();
+  if (d && impulsor && d.cedula === impulsor.cedula && d.plantillaId === (plantillaActual && plantillaActual.id)) {
+    await restaurarBorrador(d);
+    return;
+  }
   precargarEvento();
   renderFotos('generales');
   showScreen('screen-form');
