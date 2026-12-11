@@ -1445,12 +1445,13 @@ function actualizarProgreso(){
 
   sumar(['nombre-evento','tipo-evento','fecha-evento','lugar-evento','asistentes']
     .every(id => ($(id).value || '').trim() !== ''));
-  sumar(fotos.generales.length > 0);
+  // Cuentan las fotos de ahora y las que ya se enviaron hoy
+  sumar(fotos.generales.length > 0 || (_yaSubidas.generales || []).length > 0);
   ['muestreo','ventas','obsequios'].forEach(sec=>{
-    if($('chk-'+sec).checked) sumar(fotos[sec].length > 0);
+    if($('chk-'+sec).checked)
+      sumar(fotos[sec].length > 0 || (_yaSubidas[sec] || []).length > 0);
   });
-  sumar(facturas.length > 0);
-  sumar(!!$('desc-actividad').value.trim() && !!$('impacto').value.trim());
+  sumar(facturas.length > 0 || (_yaSubidas.facturas || []).length > 0);
 
   const pct = total ? Math.round(hechos / total * 100) : 0;
 
