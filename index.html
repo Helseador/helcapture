@@ -1203,7 +1203,18 @@ async function restaurarArchivosBorrador(){
 function programarGuardado(){
   if(!plantillaActual || !impulsor) return;
   clearTimeout(_tBorrador);
-  _tBorrador = setTimeout(guardarBorrador, 500);
+  // Rápido: en el celular la app puede cerrarse sin avisar
+  _tBorrador = setTimeout(guardarBorrador, 250);
+}
+
+// Guarda ya mismo, sin esperar el rebote. Se usa al ocultar la app, al cambiar
+// un selector y al salir, que es cuando un móvil mata la pestaña.
+function guardarBorradorYa(){
+  if(!plantillaActual || !impulsor) return;
+  clearTimeout(_tBorrador);
+  guardarBorrador();
+  clearTimeout(_tArchivos);
+  guardarArchivosBorrador();
 }
 
 function guardarBorrador(){
@@ -2567,10 +2578,18 @@ $('fac-gal').addEventListener('change', () => agregarFacturas($('fac-gal'), 'ima
 $('fac-pdf').addEventListener('change', () => agregarFacturas($('fac-pdf'), 'pdf'));
 
 // ── AUTOGUARDADO DEL BORRADOR ──
-// Cada edición reprograma el guardado; también al cambiar de paso y al cerrar.
+// Cada edición reprograma el guardado. Al ocultar la app o salir se guarda en
+// el acto: en el celular la pestaña puede morir sin disparar "beforeunload".
 document.addEventListener('input',  programarGuardado);
 document.addEventListener('change', programarGuardado);
-window.addEventListener('beforeunload', () => { if(plantillaActual && impulsor) guardarBorrador(); });
+// Al salir de un campo se guarda en el acto (típico: escribir y cambiar de app)
+document.addEventListener('focusout', guardarBorradorYa);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') guardarBorradorYa();
+});
+window.addEventListener('pagehide', guardarBorradorYa);
+window.addEventListener('beforeunload', guardarBorradorYa);
 
 // ── ARRANQUE: si la sesión del día sigue viva, se entra directo ──
 // Vuelve al formulario con el borrador restaurado, sin pedir el código otra vez.
