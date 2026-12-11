@@ -1647,6 +1647,84 @@ td strong, td b { color: var(--ink); font-weight: 700; }
 .gasto-leg-fila .g-nombre { color: var(--ink-soft); }
 .gasto-leg-fila .g-valor { color: var(--ink-dim); font-weight: 700; white-space: nowrap; }
 .gasto-leg-vacio { padding: 4px 12px; font-size: 12px; color: var(--ink-faint); }
+/* ── SELECTOR MÚLTIPLE DE ACTIVIDADES (CONSTRUCTOR) ── */
+.cfg-picker { position: relative; width: 100%; }
+.cfg-picker-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, .05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.cfg-picker-btn:hover { background: rgba(255, 255, 255, .08); }
+.cfg-picker-flecha { color: var(--ink-faint); font-size: 11px; }
+.cfg-picker-panel {
+  display: none;
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 380px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: #101A2B;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+.cfg-picker-panel.open { display: block; }
+.cfg-picker-panel input {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, .07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+}
+.cfg-picker-lista { max-height: 260px; overflow-y: auto; margin: 0 -4px; }
+.cfg-picker-grupo {
+  padding: 7px 8px 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.cfg-picker-opcion {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 8px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.cfg-picker-opcion:hover { background: rgba(255, 255, 255, .06); }
+.cfg-picker-opcion input { width: 15px; height: 15px; margin: 0; flex: 0 0 auto; accent-color: var(--teal); }
+.cfg-picker-opcion.todos { font-weight: 700; color: var(--ink); }
+.cfg-picker-pie {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
+}
 /* ── PAPELERA DE ACTIVIDADES ── */
 .papelera {
   margin-top: 18px;
@@ -2903,9 +2981,21 @@ td strong, td b { color: var(--ink); font-weight: 700; }
           <div class="constructor-panel-section">
             <div class="constructor-panel-section-title">📌 Actividad a generar</div>
             <div class="form-field">
-              <select id="cfg-actividad" onchange="cambiarActividadConstructor(this.value)">
-                <option value="">Selecciona una actividad…</option>
-              </select>
+              <div class="cfg-picker">
+                <button type="button" class="cfg-picker-btn" id="cfg-actividad-btn" onclick="alternarPickerActividades()">
+                  <span id="cfg-actividad-texto">Selecciona una actividad…</span>
+                  <span class="cfg-picker-flecha">▾</span>
+                </button>
+                <div class="cfg-picker-panel" id="cfg-actividad-panel">
+                  <input type="text" id="cfg-actividad-buscar" placeholder="Buscar actividad o persona…"
+                         oninput="poblarSelectorActividades(this.value)">
+                  <div class="cfg-picker-lista" id="cfg-actividad-lista"></div>
+                  <div class="cfg-picker-pie">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="limpiarSeleccionConstructor()">Limpiar</button>
+                    <button type="button" class="btn btn-teal btn-sm" onclick="aplicarSeleccionConstructor()">Generar con lo elegido</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -4848,6 +4938,20 @@ window.abrirConstructor = function(id) {
   }
   if (!a) return;
 
+  window._cfgSeleccion = new Set([id]);
+  montarConstructor(a, id, false);
+};
+
+// Varios registros (o varias actividades) unidos en un solo informe
+window.abrirConstructorFusionado = function(a, claves) {
+  if (!a) return;
+  const propias = (claves || []).filter(k => !String(k).startsWith('grupo:'));
+  montarConstructor(a, propias.length === 1 ? propias[0] : 'multi', true);
+};
+
+function montarConstructor(a, id, conservarSeleccion) {
+  const s = window._constructorState;
+
   s.actividad = a;
   s.actividadId = id;
   s.fotosExcluidas = {};
@@ -4873,12 +4977,16 @@ window.abrirConstructor = function(id) {
   document.getElementById('cfg-titulo').value = a.evento?.nombre || 'Informe de actividad';
   document.getElementById('cfg-subtitulo').value = 'By Grupo Helse';
   document.getElementById('cfg-fecha').value = a.evento?.fecha || new Date().toISOString().split('T')[0];
-  document.getElementById('constructor-activity-name').textContent = a.esGrupo
-    ? (a.evento?.nombre || 'Actividad') + ' - equipo (' + a.registros + ')'
-    : (a.evento?.nombre || 'Actividad');
+
+  const nombreBase = a.evento?.nombre || 'Actividad';
+  document.getElementById('constructor-activity-name').textContent =
+    id === 'multi'
+      ? `${nombreBase} · ${a.registros || window._cfgSeleccion.size} registros unidos`
+      : (a.esGrupo ? `${nombreBase} - equipo (${a.registros})` : nombreBase);
+
+  if (!conservarSeleccion) window._cfgSeleccion = new Set([id]);
   poblarSelectorActividades();
-  const sel = document.getElementById('cfg-actividad');
-  if (sel) sel.value = id;
+  actualizarTextoPicker();
 
   renderSectionToggles();
   actualizarPreview();
@@ -4960,10 +5068,15 @@ function fusionarReportes(lista) {
   };
 }
 
-// Desplegable del constructor: una entrada por actividad, con el equipo dentro
-window.poblarSelectorActividades = function() {
-  const sel = document.getElementById('cfg-actividad');
-  if (!sel) return;
+// Desplegable del constructor: se puede elegir una o VARIAS actividades o
+// personas. Al generar, los reportes elegidos se fusionan en un solo informe.
+window._cfgSeleccion = window._cfgSeleccion || new Set();
+
+window.poblarSelectorActividades = function(filtro) {
+  const cont = document.getElementById('cfg-actividad-lista');
+  if (!cont) return;
+
+  const q = String(filtro || '').toLowerCase().trim();
 
   const grupos = new Map();
   (window._actividades || []).forEach(a => {
@@ -4975,34 +5088,157 @@ window.poblarSelectorActividades = function() {
   const orden = [...grupos.entries()].sort((x, y) =>
     String(y[1][0].evento?.fecha || '').localeCompare(String(x[1][0].evento?.fecha || '')));
 
-  sel.innerHTML = '<option value="">Selecciona una actividad…</option>' + orden.map(([clave, lista]) => {
-    const cabeza = `${e(lista[0].evento?.nombre || 'Sin nombre')} · ${fmtFecha(lista[0].evento?.fecha)}`;
+  const sel = window._cfgSeleccion;
+  const html = [];
 
-    if (lista.length === 1) {
-      const a = lista[0];
-      const quien = a.impulsor?.nombre ? ' · ' + e(a.impulsor.nombre) : '';
-      return `<option value="${e(a.id)}">${cabeza}${quien}</option>`;
+  orden.forEach(([clave, lista]) => {
+    const nombre = lista[0].evento?.nombre || 'Sin nombre';
+    const cabeza = `${nombre} · ${fmtFecha(lista[0].evento?.fecha)}`;
+
+    const personas = lista.map(a => ({ a, nombre: a.impulsor?.nombre || 'Sin nombre' }));
+
+    // Se puede buscar por actividad o por persona
+    const coincide = !q
+      || cabeza.toLowerCase().includes(q)
+      || personas.some(p => p.nombre.toLowerCase().includes(q)
+        || String(p.a.impulsor?.cedula || '').includes(q));
+
+    if (!coincide) return;
+
+    html.push(`<div class="cfg-picker-grupo">${e(cabeza)} — ${lista.length} registro${lista.length > 1 ? 's' : ''}</div>`);
+
+    if (lista.length > 1) {
+      const kGrupo = 'grupo:' + clave;
+      html.push(`
+        <label class="cfg-picker-opcion todos">
+          <input type="checkbox" data-clave="${e(kGrupo)}" ${sel.has(kGrupo) ? 'checked' : ''}
+                 onchange="marcarCfgActividad(this)">
+          📊 Toda la actividad (${lista.length})
+        </label>`);
     }
 
-    const personas = lista.map(a =>
-      `<option value="${e(a.id)}">👤 ${e(a.impulsor?.nombre || 'Sin nombre')}</option>`).join('');
+    personas.forEach(p => {
+      const quien = lista.length > 1 ? p.nombre : `${p.nombre}`;
+      html.push(`
+        <label class="cfg-picker-opcion">
+          <input type="checkbox" data-clave="${e(p.a.id)}" ${sel.has(p.a.id) ? 'checked' : ''}
+                 onchange="marcarCfgActividad(this)">
+          👤 ${e(quien)}
+        </label>`);
+    });
+  });
 
-    return `<optgroup label="${cabeza} — ${lista.length} registros">
-      <option value="grupo:${e(clave)}">📊 Toda la actividad (${lista.length})</option>
-      ${personas}
-    </optgroup>`;
-  }).join('');
+  cont.innerHTML = html.length ? html.join('') : '<div class="cfg-picker-grupo">Sin resultados</div>';
+};
 
-  const actual = window._constructorState.actividadId;
-  if (actual) sel.value = actual;
+// Marca o desmarca una entrada del selector
+window.marcarCfgActividad = function(input) {
+  const clave = input.dataset.clave;
+  if (input.checked) window._cfgSeleccion.add(clave);
+  else window._cfgSeleccion.delete(clave);
+
+  actualizarTextoPicker();
+};
+
+window.alternarPickerActividades = function() {
+  const panel = document.getElementById('cfg-actividad-panel');
+  if (!panel) return;
+  panel.classList.toggle('open');
+  if (panel.classList.contains('open')) {
+    poblarSelectorActividades(document.getElementById('cfg-actividad-buscar')?.value);
+    document.getElementById('cfg-actividad-buscar')?.focus();
+  }
+};
+
+window.limpiarSeleccionConstructor = function() {
+  window._cfgSeleccion.clear();
+  poblarSelectorActividades();
+  actualizarTextoPicker();
+};
+
+// Texto del botón: qué se eligió y cuántos registros son
+function actualizarTextoPicker() {
+  const texto = document.getElementById('cfg-actividad-texto');
+  if (!texto) return;
+
+  const claves = [...window._cfgSeleccion];
+  if (!claves.length) {
+    texto.textContent = 'Selecciona una actividad…';
+    return;
+  }
+
+  // Nombres de lo elegido, sin repetir
+  const nombres = [];
+  let registros = 0;
+
+  claves.forEach(k => {
+    if (k.startsWith('grupo:')) {
+      const lista = reportesDeActividad(k.slice(6));
+      registros += lista.length;
+      const n = lista[0]?.evento?.nombre || 'Actividad';
+      if (!nombres.includes(n)) nombres.push(n);
+    } else {
+      const a = window._actividades.find(x => x.id === k);
+      if (!a) return;
+      registros += 1;
+      const n = a.impulsor?.nombre || a.evento?.nombre || 'Registro';
+      if (!nombres.includes(n)) nombres.push(n);
+    }
+  });
+
+  const resumen = nombres.length <= 2
+    ? nombres.join(' + ')
+    : `${nombres[0]} +${nombres.length - 1} más`;
+
+  texto.textContent = `${resumen} · ${registros} registro${registros > 1 ? 's' : ''}`;
+}
+
+// Reúne los reportes de todo lo elegido, sin repetir
+function reportesDeSeleccion(claves) {
+  const ids = new Set();
+
+  (claves || []).forEach(k => {
+    if (String(k).startsWith('grupo:')) {
+      reportesDeActividad(String(k).slice(6)).forEach(a => ids.add(a.id));
+    } else {
+      ids.add(k);
+    }
+  });
+
+  return [...ids].map(id => window._actividades.find(a => a.id === id)).filter(Boolean);
+}
+
+// Genera el informe con todo lo elegido
+window.aplicarSeleccionConstructor = function() {
+  const claves = [...window._cfgSeleccion];
+  if (!claves.length) {
+    showToast('Elige al menos una actividad o persona', 'error');
+    return;
+  }
+
+  const lista = reportesDeSeleccion(claves);
+  if (!lista.length) {
+    showToast('No se encontraron los registros elegidos', 'error');
+    return;
+  }
+
+  document.getElementById('cfg-actividad-panel')?.classList.remove('open');
+
+  // Un solo reporte: se abre tal cual. Varios: se fusionan con sus fotos.
+  if (lista.length === 1) {
+    abrirConstructor(lista[0].id);
+    return;
+  }
+
+  const fusionado = fusionarReportes(lista);
+  fusionado._multiplesActividades = new Set(lista.map(a => claveActividad(a))).size > 1;
+  abrirConstructorFusionado(fusionado, claves);
+  showToast(`${lista.length} registro(s) unidos en un solo informe`, 'success');
 };
 
 window.cambiarActividadConstructor = function(id) {
-  if (!id) {
-    limpiarConstructor();
-    return;
-  }
-  abrirConstructor(id);
+  window._cfgSeleccion = new Set(id ? [id] : []);
+  aplicarSeleccionConstructor();
 };
 
 // Deja el constructor vacío cuando no hay actividad elegida
