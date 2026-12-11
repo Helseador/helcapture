@@ -997,7 +997,13 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
     <div class="success-sub">Tu reporte quedó guardado con GPS, fotos y toda la información capturada. ¡Buen trabajo!</div>
     <div class="success-warn" id="success-warn"></div>
     <div class="success-badge" id="success-id">Actividad registrada</div>
-    <button class="btn-new" id="btn-nueva">+ Nueva actividad</button>
+    <div style="display:flex;flex-direction:column;gap:10px;width:100%;max-width:320px;margin-top:6px;">
+      <button class="btn-new" id="btn-seguir" style="margin:0;">+ Seguir capturando</button>
+      <button class="btn-back" id="btn-nueva" style="width:100%;justify-content:center;">Terminar por ahora</button>
+    </div>
+    <div style="font-size:11.5px;color:rgba(255,255,255,.45);text-align:center;margin-top:12px;line-height:1.5;max-width:300px;">
+      Puedes seguir todo el día: lo que agregues se suma al mismo reporte.
+    </div>
   </div>
 </div>
 
@@ -1331,7 +1337,8 @@ function abrirSeccion(nombre){
   setTimeout(()=>{ body.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
 }
 
-// Qué le falta al formulario, en orden de importancia
+// Lo que impide enviar. El cierre y el impacto NO están aquí: se completan al
+// final del día, no son condición para empezar a capturar.
 function problemasFormulario(){
   const faltan = [];
 
@@ -1354,9 +1361,6 @@ function problemasFormulario(){
     if(chk && chk.checked && fotos[sec].length === 0)
       faltan.push({ sec, msg:`Falta al menos 1 foto en ${sec}` });
   });
-
-  if(!$('desc-actividad').value.trim()) faltan.push({ sec:'cierre', msg:'Falta la descripción de la actividad' });
-  if(!$('impacto').value.trim())        faltan.push({ sec:'cierre', msg:'Falta el impacto y resultados' });
 
   // Facturas: opcionales. Solo se piden si el impulsor registró algún gasto.
   const hayGastos = (gastos||[]).some(g => g && (String(g.concepto||'').trim() || String(g.valor||'').trim()));
@@ -2218,6 +2222,11 @@ function seleccionarActividad(id) {
 let fallosSubida = [];
 let _enviando = false;   // bloquea el doble envío del mismo reporte
 
+// Reporte en curso del día: el primer envío lo crea y los siguientes lo
+// actualizan, para que la persona pueda seguir capturando sin cerrar.
+let _reporteId = null;
+let _yaSubidas = { generales: [], muestreo: [], ventas: [], obsequios: [], facturas: [] };
+
 // Sube un archivo con un reintento. Devuelve la URL o null (y registra el fallo).
 async function subirArchivoConReintento(ruta, file, etiqueta){
   for(let intento=1; intento<=2; intento++){
@@ -2300,12 +2309,17 @@ async function enviarActividad(){
       _subiendo: true
     };
 
-    // 1️⃣ Crear en colección principal "actividades" (dashboard lo lee aquí)
-    const actRef = await db.collection('actividades').add(datosBase);
+    // 1️⃣ Crear el reporte la primera vez; después se actualiza el mismo
+    let idReporte = _reporteId;
+    if (!idReporte) {
+      const actRef = await db.collection('actividades').add(datosBase);
+      idReporte = actRef.id;
+      _reporteId = idReporte;
 
-    // 2️⃣ Crear en subcolección "reportes" de la plantilla (con el mismo ID)
-    await db.collection('plantillas').doc(plantillaActual.id)
-            .collection('reportes').doc(actRef.id).set({ ...datosBase, actividadId: actRef.id });
+      // 2️⃣ Crear en subcolección "reportes" de la plantilla (con el mismo ID)
+      await db.collection('plantillas').doc(plantillaActual.id)
+              .collection('reportes').doc(idReporte).set({ ...datosBase, actividadId: idReporte });
+    }
 
     // Subir fotos y facturas (ruta compartida por ID).
     // Solo se suben las fotos de las secciones que el impulsor dejó activas:
@@ -2314,11 +2328,11 @@ async function enviarActividad(){
     const chkVentas    = $('chk-ventas').checked;
     const chkObsequios = $('chk-obsequios').checked;
 
-    const urlsGen = await subirFotos('generales', actRef.id);
-    const urlsMue = chkMuestreo  ? await subirFotos('muestreo',  actRef.id) : [];
-    const urlsVen = chkVentas    ? await subirFotos('ventas',    actRef.id) : [];
-    const urlsObs = chkObsequios ? await subirFotos('obsequios', actRef.id) : [];
-    const urlsFac = await subirFacturas(actRef.id);
+    const urlsGen = _yaSubidas.generales.concat(await subirFotos('generales', idReporte));
+    const urlsMue = _yaSubidas.muestreo.concat(chkMuestreo  ? await subirFotos('muestreo',  idReporte) : []);
+    const urlsVen = _yaSubidas.ventas.concat(chkVentas    ? await subirFotos('ventas',    idReporte) : []);
+    const urlsObs = _yaSubidas.obsequios.concat(chkObsequios ? await subirFotos('obsequios', idReporte) : []);
+    const urlsFac = _yaSubidas.facturas.concat(await subirFacturas(idReporte));
 
     showOverlay('Finalizando...');
 
@@ -2351,10 +2365,19 @@ async function enviarActividad(){
 
     // 3️⃣ Actualizar en ambos lados simultáneamente
     await Promise.all([
-      db.collection('actividades').doc(actRef.id).update(datosCompletos),
+      db.collection('actividades').doc(idReporte).update(datosCompletos),
       db.collection('plantillas').doc(plantillaActual.id)
-        .collection('reportes').doc(actRef.id).update(datosCompletos)
+        .collection('reportes').doc(idReporte).update(datosCompletos)
     ]);
+
+    // Lo ya subido queda recordado para el siguiente envío del día, y se
+    // vacían los pendientes para no subir dos veces el mismo archivo.
+    _yaSubidas = {
+      generales: urlsGen, muestreo: urlsMue, ventas: urlsVen, obsequios: urlsObs, facturas: urlsFac,
+    };
+    ['generales','muestreo','ventas','obsequios'].forEach(sec => { fotos[sec] = []; renderFotos(sec); });
+    facturas = [];
+    renderFacturas();
 
     hideOverlay();
     $('success-id').textContent = '✓ ' + plantillaActual.nombre;
@@ -2455,7 +2478,6 @@ $('btn-cerrar').addEventListener('click', () => abrirEquipo('fin'));
 $('btn-capturar').addEventListener('click', () => { if (plantillaActual) seleccionarActividad(plantillaActual.id); });
 $('btn-jornada-salir').addEventListener('click', nuevaActividad);
 $('btn-add-miembro').addEventListener('click', () => { equipo.push({ nombre: '', cedula: '' }); renderEquipo(); });
-$('btn-add-gasto-equipo').addEventListener('click', addGastoEquipo);
 $('btn-add-gasto-equipo').addEventListener('click', addGastoEquipo);
 $('btn-equipo-volver').addEventListener('click', () => showScreen('screen-jornada'));
 $('btn-guardar-jornada').addEventListener('click', guardarJornada);
