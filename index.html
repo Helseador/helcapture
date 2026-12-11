@@ -1412,18 +1412,22 @@ function problemasFormulario(){
   if($('tipo-evento').value==='Otro' && !$('tipo-otro-texto').value.trim())
     faltan.push({ sec:'evento', msg:'Indica cuál tipo de evento' });
 
-  if(fotos.generales.length === 0)
+  // Las fotos ya enviadas hoy cuentan: no se piden de nuevo al seguir capturando
+  const yaGen = (_yaSubidas.generales || []).length;
+  if(fotos.generales.length === 0 && yaGen === 0)
     faltan.push({ sec:'evento', msg:'Falta al menos 1 foto del evento' });
 
   ['muestreo','ventas','obsequios'].forEach(sec=>{
     const chk = $('chk-'+sec);
-    if(chk && chk.checked && fotos[sec].length === 0)
+    const yaSec = (_yaSubidas[sec] || []).length;
+    if(chk && chk.checked && fotos[sec].length === 0 && yaSec === 0)
       faltan.push({ sec, msg:`Falta al menos 1 foto en ${sec}` });
   });
 
   // Facturas: opcionales. Solo se piden si el impulsor registró algún gasto.
   const hayGastos = (gastos||[]).some(g => g && (String(g.concepto||'').trim() || String(g.valor||'').trim()));
-  if(hayGastos && facturas.length === 0)
+  const yaFacturas = (_yaSubidas.facturas || []).length;
+  if(hayGastos && facturas.length === 0 && yaFacturas === 0)
     faltan.push({ sec:'gastos', msg:'Registraste gastos: adjunta la factura o el soporte' });
 
   return faltan;
@@ -2167,7 +2171,7 @@ async function registrarIngreso(codigo, plantilla) {
   }
 }
 
-async function cargarActividadesImpulsor() {
+async function cargarActividadesImpulsor(silencioso = false) {
   showOverlay('Cargando actividades...');
   try {
     const snap = await db.collection('plantillas').where('estado','==','activa').get();
@@ -2535,6 +2539,14 @@ $('tipo-evento').addEventListener('change', ()=>{
 
 $('btn-enviar').addEventListener('click', enviarActividad);
 $('btn-nueva').addEventListener('click', nuevaActividad);
+
+// Seguir capturando: vuelve al formulario sin cerrar el día
+$('btn-seguir').addEventListener('click', () => {
+  _enviado = false;
+  actualizarProgreso();
+  showScreen('screen-form');
+  toast('Puedes seguir capturando: se suma al mismo reporte.', 'success');
+});
 $('btn-add-gasto').addEventListener('click', addGasto);
 $('btn-add-ventas').addEventListener('click', ()=>addRef('ventas'));
 $('btn-add-obsequios').addEventListener('click', ()=>addRef('obsequios'));
