@@ -1222,7 +1222,10 @@ function guardarBorrador(){
       campos, checks,
       refs:   { ventas: refs.ventas.filter(Boolean), obsequios: refs.obsequios.filter(Boolean) },
       gastos: gastos.filter(Boolean),
-      geo
+      geo,
+      // El reporte ya enviado sigue siendo el mismo todo el día
+      reporteId: _reporteId,
+      yaSubidas: _yaSubidas,
     }));
   }catch(e){ console.warn('No se pudo guardar el borrador:', e); }
   programarGuardadoArchivos();   // fotos y soportes van a IndexedDB
@@ -1267,6 +1270,9 @@ async function restaurarBorrador(d){
 
   plantillaActual = p;
   _enviado = false;
+  // Si ya había enviado hoy, se sigue trabajando sobre el mismo reporte
+  _reporteId = d.reporteId || null;
+  _yaSubidas = d.yaSubidas || { generales: [], muestreo: [], ventas: [], obsequios: [], facturas: [] };
   $('act-user-pill') && ($('act-user-pill').textContent = `👤 ${impulsor.nombre}`);
 
   // Checkboxes y sus secciones
@@ -1301,6 +1307,13 @@ async function restaurarBorrador(d){
   renderFacturas();
 
   precargarEvento();
+
+  // Si ya había enviado hoy, se avisa para que no crea que perdió lo cargado
+  const yaGuardadas = _yaSubidas.generales.length + _yaSubidas.muestreo.length
+    + _yaSubidas.ventas.length + _yaSubidas.obsequios.length;
+  if (yaGuardadas > 0) {
+    toast(`Retomando: ya tienes ${yaGuardadas} foto(s) y ${_yaSubidas.facturas.length} soporte(s) guardados`, 'success');
+  }
 
   // Si ya tenía la ubicación, se vuelve directo al formulario: sigue donde iba.
   if (d.geo) {
@@ -2438,8 +2451,11 @@ async function enviarActividad(){
       }
     }
     showScreen('screen-success');
-    _enviado = true;
-    borrarBorrador();   // el reporte ya quedó guardado
+
+    // El día sigue abierto: se guarda el estado (con el id del reporte y lo ya
+    // subido) para que al volver retome exactamente donde iba.
+    _enviado = false;
+    guardarBorrador();
   }catch(e){ hideOverlay(); console.error(e); toast('Error al guardar. Verifica tu conexión.','error'); }
   finally{
     _enviando = false;
