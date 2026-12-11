@@ -494,6 +494,43 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
 .form-bar-text{font-size:11px;font-weight:700;color:var(--g600);margin-top:4px;}
 .form-bar-btn{width:auto;margin:0;padding:14px 20px;font-size:15px;flex-shrink:0;box-shadow:var(--shadow-teal);}
 .form-bar-btn:active{transform:scale(.98);}
+/* ══ MENÚ DE CONTINUAR CAPTURANDO ══ */
+.success-resumen {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, .55);
+  margin: 14px 0 16px;
+  text-align: center;
+  line-height: 1.5;
+  max-width: 300px;
+}
+.success-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 320px;
+  margin-bottom: 14px;
+}
+.success-opcion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease;
+}
+.success-opcion:active { transform: scale(.98); background: rgba(255, 255, 255, .18); }
+.success-opcion-icon { font-size: 18px; line-height: 1; }
 /* ══ JORNADA ══ */
 .jornada-meta{font-size:12.5px;color:var(--g400);margin-bottom:10px;line-height:1.6;}
 .jornada-estado{font-size:12px;font-weight:700;color:var(--teal-dark);background:rgba(42,191,192,.10);border-radius:var(--radius-sm);padding:9px 12px;margin-bottom:14px;line-height:1.4;}
@@ -997,12 +1034,30 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
     <div class="success-sub">Tu reporte quedó guardado con GPS, fotos y toda la información capturada. ¡Buen trabajo!</div>
     <div class="success-warn" id="success-warn"></div>
     <div class="success-badge" id="success-id">Actividad registrada</div>
-    <div style="display:flex;flex-direction:column;gap:10px;width:100%;max-width:320px;margin-top:6px;">
-      <button class="btn-new" id="btn-seguir" style="margin:0;">+ Seguir capturando</button>
-      <button class="btn-back" id="btn-nueva" style="width:100%;justify-content:center;">Terminar por ahora</button>
+    <div class="success-resumen" id="success-resumen">—</div>
+
+    <div class="success-menu">
+      <button class="success-opcion" onclick="seguirCon('fotos')">
+        <span class="success-opcion-icon">📷</span> Agregar más fotos
+      </button>
+      <button class="success-opcion" onclick="seguirCon('facturas')">
+        <span class="success-opcion-icon">🧾</span> Legalizar facturas
+      </button>
+      <button class="success-opcion" onclick="seguirCon('ventas')">
+        <span class="success-opcion-icon">💰</span> Agregar ventas
+      </button>
+      <button class="success-opcion" onclick="seguirCon('obsequios')">
+        <span class="success-opcion-icon">🎁</span> Agregar obsequios
+      </button>
+      <button class="success-opcion" onclick="seguirCon('formulario')">
+        <span class="success-opcion-icon">📝</span> Ver el formulario
+      </button>
     </div>
+
+    <button class="btn-back" id="btn-nueva" style="width:100%;max-width:320px;justify-content:center;">Terminar por ahora</button>
+
     <div style="font-size:11.5px;color:rgba(255,255,255,.45);text-align:center;margin-top:12px;line-height:1.5;max-width:300px;">
-      Puedes seguir todo el día: lo que agregues se suma al mismo reporte.
+      Lo que agregues se suma a este mismo reporte.
     </div>
   </div>
 </div>
@@ -2470,12 +2525,17 @@ async function enviarActividad(){
         aviso.innerHTML = '';
       }
     }
-    showScreen('screen-success');
-
     // El día sigue abierto: se guarda el estado (con el id del reporte y lo ya
     // subido) para que al volver retome exactamente donde iba.
     _enviado = false;
     guardarBorrador();
+
+    // Resumen de lo que lleva y el botón pasa a "Actualizar"
+    actualizarResumenExito();
+    const btnE = $('btn-enviar');
+    if (btnE) btnE.textContent = '🔄 Actualizar reporte';
+
+    showScreen('screen-success');
   }catch(e){ hideOverlay(); console.error(e); toast('Error al guardar. Verifica tu conexión.','error'); }
   finally{
     _enviando = false;
@@ -2489,6 +2549,11 @@ function nuevaActividad(){
   refs.ventas=[]; refs.obsequios=[]; gastos=[]; facturas=[];
   fallosSubida=[]; _enviando=false;
   borrarBorrador(); _enviado=false; _editandoEvento=false;
+  // Se cierra el día: el próximo envío vuelve a crear reporte
+  _reporteId = null;
+  _yaSubidas = { generales: [], muestreo: [], ventas: [], obsequios: [], facturas: [] };
+  const btnEnviarNuevo = $('btn-enviar');
+  if (btnEnviarNuevo) btnEnviarNuevo.textContent = '✅ Enviar';
   const aviso=$('success-warn'); if(aviso){ aviso.style.display='none'; aviso.innerHTML=''; }
   document.querySelectorAll('input[type=text],input[type=number],textarea').forEach(el=>el.value='');
   document.querySelectorAll('input[type=checkbox]').forEach(el=>el.checked=false);
@@ -2541,13 +2606,50 @@ $('tipo-evento').addEventListener('change', ()=>{
 $('btn-enviar').addEventListener('click', enviarActividad);
 $('btn-nueva').addEventListener('click', nuevaActividad);
 
-// Seguir capturando: vuelve al formulario sin cerrar el día
-$('btn-seguir').addEventListener('click', () => {
-  _enviado = false;
-  actualizarProgreso();
-  showScreen('screen-form');
-  toast('Puedes seguir capturando: se suma al mismo reporte.', 'success');
-});
+// ── SEGUIR CAPTURANDO: menú de qué agregar ──
+// Cada opción abre la sección que toca, ya desplegada, sin recorrer el
+// formulario completo. Al actualizar se vuelve a este menú.
+window.seguirCon = function(destino){
+  const irAlFormulario = () => {
+    _enviado = false;
+    showScreen('screen-form');
+    actualizarProgreso();
+  };
+
+  if (destino === 'ventas' || destino === 'obsequios') {
+    if (!$('chk-' + destino).checked) toggleSeccion(destino, true);
+  }
+
+  if (destino === 'formulario') { irAlFormulario(); return; }
+
+  irAlFormulario();
+
+  if (destino === 'fotos') {
+    abrirSeccion('evento');
+    setTimeout(() => {
+      const cont = $('fotos-generales-container');
+      if (cont) cont.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 200);
+  } else if (destino === 'facturas') {
+    abrirSeccion('gastos');
+    setTimeout(() => {
+      const cont = $('factura-list');
+      if (cont) cont.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 200);
+  } else if (destino === 'ventas' || destino === 'obsequios') {
+    abrirSeccion(destino);
+  }
+};
+
+// Resumen de lo que lleva hoy, en la pantalla de enviado
+function actualizarResumenExito(){
+  const el = $('success-resumen');
+  if (!el) return;
+  const fotos = ['generales','muestreo','ventas','obsequios']
+    .reduce((s, sec) => s + ((_yaSubidas[sec] || []).length), 0);
+  const soportes = (_yaSubidas.facturas || []).length;
+  el.textContent = `${plantillaActual?.nombre || ''} · ${fotos} foto(s) · ${soportes} soporte(s)`;
+}
 $('btn-add-gasto').addEventListener('click', addGasto);
 $('btn-add-ventas').addEventListener('click', ()=>addRef('ventas'));
 $('btn-add-obsequios').addEventListener('click', ()=>addRef('obsequios'));
