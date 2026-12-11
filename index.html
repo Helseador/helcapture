@@ -875,7 +875,7 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
           <div class="section-toggle-icon-wrap">🎯</div>
           <div>
             <div class="section-toggle-name">Cierre e impacto</div>
-            <div class="section-toggle-sub">Obligatorio · cómo salió</div>
+            <div class="section-toggle-sub">Déjalo para el final · cómo salió</div>
           </div>
         </div>
         <span class="sec-chevron">▾</span>
@@ -1057,6 +1057,37 @@ const BORRADOR_KEY = 'hc_borrador_v1';
 const BORRADOR_DIAS = 7;
 let _tBorrador = null;
 let _enviado = false;   // tras cerrar la actividad no se vuelve a guardar borrador
+
+// ── SESIÓN DEL DÍA ──
+// Recuerda con qué código y documento entró, para que al volver el mismo día
+// (o si se le cierra la app) siga donde iba. Al día siguiente se pide de nuevo.
+const SESION_KEY = 'hc_sesion_dia';
+
+function guardarSesionDia() {
+  if (!impulsor || !codigoActual) return;
+  try {
+    localStorage.setItem(SESION_KEY, JSON.stringify({
+      codigo: codigoActual,
+      cedula: impulsor.cedula,
+      nombre: impulsor.nombre,
+      fecha: fechaHoy(),
+      plantillaId: codigoPlantilla,
+      tipo: modoAcceso,
+    }));
+  } catch (e) { /* almacenamiento lleno o bloqueado */ }
+}
+
+function leerSesionDia() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESION_KEY) || 'null');
+    if (!s || !s.codigo || !s.cedula) return null;
+    return s.fecha === fechaHoy() ? s : null;   // de un día anterior, no sirve
+  } catch (e) { return null; }
+}
+
+function borrarSesionDia() {
+  try { localStorage.removeItem(SESION_KEY); } catch (e) {}
+}
 
 const CAMPOS_BORRADOR = [
   'nombre-evento','tipo-evento','tipo-otro-texto','fecha-evento','lugar-evento','asistentes',
@@ -1270,8 +1301,14 @@ async function restaurarBorrador(d){
   renderFacturas();
 
   precargarEvento();
-  solicitarGeo();
-  showScreen('screen-splash');
+
+  // Si ya tenía la ubicación, se vuelve directo al formulario: sigue donde iba.
+  if (d.geo) {
+    showScreen('screen-form');
+  } else {
+    solicitarGeo();
+    showScreen('screen-splash');
+  }
   return true;
 }
 
@@ -2078,6 +2115,7 @@ async function hacerLogin() {
   codigoPlantilla = res.plantillaId;
   modoAcceso = res.tipo === 'equipo' ? 'equipo' : 'jornada';
   impulsor = { cedula, nombre };
+  guardarSesionDia();          // para volver el mismo día sin repetir el código
   await cargarActividadesImpulsor();
 }
 
@@ -2142,12 +2180,15 @@ async function cargarActividadesImpulsor() {
       showScreen('screen-actividades');
     }
 
-    // Si este impulsor dejó un borrador a medias, se ofrece reanudarlo.
+    // Si este impulsor dejó un borrador a medias, se retoma solo cuando la
+    // sesión se recuperó (vuelve donde iba) o se pregunta si acaba de entrar.
     const d = leerBorrador();
     if(d && d.cedula === impulsor.cedula){
       const p = plantillasDisponibles.find(x => x.id === d.plantillaId);
       if(!p){
         borrarBorrador();   // la actividad ya no está disponible
+      } else if (silencioso) {
+        await restaurarBorrador(d);   // sin preguntar: sigue donde iba
       } else {
         const cuando = new Date(d.guardadoEn).toLocaleString('es-CO', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
         const reanudar = confirm(
@@ -2514,6 +2555,31 @@ $('fac-pdf').addEventListener('change', () => agregarFacturas($('fac-pdf'), 'pdf
 document.addEventListener('input',  programarGuardado);
 document.addEventListener('change', programarGuardado);
 window.addEventListener('beforeunload', () => { if(plantillaActual && impulsor) guardarBorrador(); });
+
+// ── ARRANQUE: si la sesión del día sigue viva, se entra directo ──
+// Vuelve al formulario con el borrador restaurado, sin pedir el código otra vez.
+async function recuperarSesionDelDia(){
+  const s = leerSesionDia();
+  if(!s) return false;
+
+  try{
+    const res = await resolverCodigo(s.codigo);
+    if(!res.ok){ borrarSesionDia(); return false; }
+
+    codigoActual    = s.codigo;
+    codigoPlantilla = res.plantillaId || s.plantillaId || null;
+    modoAcceso      = res.tipo === 'equipo' ? 'equipo' : 'jornada';
+    impulsor        = { cedula: s.cedula, nombre: s.nombre };
+
+    await cargarActividadesImpulsor(true);
+    return true;
+  }catch(e){
+    console.warn('No se pudo recuperar la sesión del día:', e);
+    return false;
+  }
+}
+
+recuperarSesionDelDia();
 
 // ── INIT: arrancar en login ──
 // (no llamar solicitarGeo aquí, se llama al seleccionar actividad)
