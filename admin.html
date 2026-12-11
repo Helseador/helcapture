@@ -2560,6 +2560,9 @@ td strong, td b { color: var(--ink); font-weight: 700; }
           <select class="filter-select" id="inf-impulsor" onchange="actualizarAlcanceInformes()">
             <option value="">Todos los impulsores</option>
           </select>
+          <select class="filter-select" id="inf-punto" onchange="actualizarAlcanceInformes()" title="Punto / sede">
+            <option value="">Todos los puntos</option>
+          </select>
           <button class="btn btn-outline btn-sm" onclick="limpiarFiltrosInformes()">✕ Limpiar</button>
         </div>
         <div class="informes-alcance" id="informes-alcance">Calculando alcance…</div>
@@ -2788,6 +2791,15 @@ td strong, td b { color: var(--ink); font-weight: 700; }
         </select>
         <select class="filter-select" id="rent-impulsor" onchange="renderRentabilidad()" title="Impulsor">
           <option value="">Todos los impulsores</option>
+        </select>
+        <select class="filter-select" id="rent-punto" onchange="renderRentabilidad()" title="Punto / sede">
+          <option value="">Todos los puntos</option>
+        </select>
+        <select class="filter-select" id="rent-agrupar" onchange="renderRentabilidad()" title="Cómo agrupar la tabla">
+          <option value="actividad">Ver por actividad</option>
+          <option value="punto">Ver por punto</option>
+          <option value="ciudad">Ver por ciudad</option>
+          <option value="impulsor">Ver por persona</option>
         </select>
         <button class="btn btn-outline btn-sm" onclick="limpiarFiltrosRent()">✕ Limpiar</button>
         <button class="btn btn-teal btn-sm" onclick="exportarRentabilidadExcel()" title="Descarga el resumen, los ingresos y los costos discriminados">📊 Exportar Excel</button>
@@ -3867,14 +3879,32 @@ function getActividadesFiltradas() {
   const hasta = val('inf-hasta');
   const tipo = val('inf-tipo');
   const impulsor = val('inf-impulsor');
+  const punto = val('inf-punto');
   return window._actividades.filter(a => {
     if (desde && a.evento?.fecha < desde) return false;
     if (hasta && a.evento?.fecha > hasta) return false;
     if (tipo && a.evento?.tipo !== tipo) return false;
     if (impulsor && (a.impulsor?.nombre || '') !== impulsor) return false;
+    if (punto && clavePunto(a) !== punto) return false;
     return true;
   });
 }
+
+// Rellena el filtro de puntos con los que aparecen en los datos
+window.actualizarSelectPuntosInformes = function() {
+  const sel = document.getElementById('inf-punto');
+  if (!sel) return;
+
+  const actual = sel.value;
+  const puntos = new Map();
+  (window._actividades || []).forEach(a => puntos.set(clavePunto(a), puntoDe(a)));
+
+  const lista = [...puntos.entries()].sort((x, y) => x[1].localeCompare(y[1], 'es'));
+  sel.innerHTML = '<option value="">Todos los puntos</option>'
+    + lista.map(([clave, nombre]) => `<option value="${e(clave)}">${e(nombre)}</option>`).join('');
+
+  if ([...puntos.keys()].includes(actual)) sel.value = actual;
+};
 
 // Rellena el filtro de impulsores con quienes realmente han reportado
 window.actualizarSelectImpulsores = function() {
@@ -4698,7 +4728,7 @@ window.navigate = function(view) {
   const content = document.querySelector('.content');
   if (content) content.scrollTop = 0;
 
-  if (view === 'rentabilidad') { actualizarSelectImpulsorRent(); renderRentabilidad(); }
+  if (view === 'rentabilidad') { actualizarSelectImpulsorRent(); actualizarPuntosRent(); renderRentabilidad(); }
   if (view === 'plantillas') { renderPlantillas(); verificarCodigosLocales(); }
   if (view === 'ingresos') { actualizarSelectActividadIngresos(); renderEnVivo(); renderIngresos(); }
   if (view === 'constructor') {
@@ -4708,6 +4738,7 @@ window.navigate = function(view) {
   }
   if (view === 'informes') {
     actualizarSelectImpulsores();
+    actualizarSelectPuntosInformes();
     actualizarSelectTiposInformes();
     actualizarAlcanceInformes();
   }
@@ -6336,28 +6367,124 @@ window.guardarBalance = async function() {
 };
 
 // Conjunto de actividades según los filtros de la pestaña Rentabilidad
+// ── PUNTOS: una misma actividad en varias sedes o ciudades ──
+// El punto es el lugar que reportó la captura. Se normaliza para que
+// "Éxito Colina" y "exito colina" no se cuenten como dos puntos.
+function puntoDe(a) {
+  const bruto = String(a.evento?.lugar || a.evento?.ciudad || '').trim();
+  return bruto || 'Sin punto';
+}
+
+function clavePunto(a) {
+  // Sin acentos ni dobles espacios: "Éxito  Colina" y "exito colina" son el mismo punto
+  return puntoDe(a)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// Agrupa los reportes según lo que pida la tabla: actividad, punto, ciudad o persona
+function agruparRentFilas(acts, modo) {
+  if (modo === 'actividad') {
+    return acts.map(a => ({
+      clave: a.id,
+      titulo: a.evento?.nombre || 'Actividad',
+      sub: fmtFecha(a.evento?.fecha),
+      acts: [a],
+    }));
+  }
+
+  const mapa = new Map();
+
+  acts.forEach(a => {
+    let clave, titulo, sub;
+
+    if (modo === 'punto') {
+      clave = clavePunto(a);
+      titulo = puntoDe(a);
+      sub = a.evento?.ciudad || '';
+    } else if (modo === 'ciudad') {
+      titulo = (a.evento?.ciudad || 'Sin ciudad').trim();
+      clave = titulo.toLowerCase();
+      sub = '';
+    } else {
+      titulo = (a.impulsor?.nombre || 'Sin persona').trim();
+      clave = String(a.impulsor?.cedula || titulo).trim();
+      sub = '';
+    }
+
+    if (!mapa.has(clave)) mapa.set(clave, { clave, titulo, sub, acts: [] });
+    mapa.get(clave).acts.push(a);
+  });
+
+  return [...mapa.values()].sort((x, y) => y.acts.length - x.acts.length);
+}
+
+// Suma los números de varios reportes en un solo renglón
+function sumarRent(acts) {
+  const t = { personas: 0, gastosLeg: 0, costosAd: 0, totalCostos: 0, ingresos: 0, ganancia: 0 };
+
+  acts.forEach(a => {
+    const r = calcRent(a);
+    t.personas += r.personas;
+    t.gastosLeg += r.gastosLeg;
+    t.costosAd += r.costosAd;
+    t.totalCostos += r.totalCostos;
+    t.ingresos += r.ingresos;
+    t.ganancia += r.ganancia;
+  });
+
+  t.roi = t.ingresos > 0 ? (t.ganancia / t.ingresos) * 100 : null;
+  t.cpp = t.personas > 0 ? t.totalCostos / t.personas : null;
+  return t;
+}
+
 function actsRentFiltradas() {
   const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
   const desde = val('rent-desde');
   const hasta = val('rent-hasta');
   const tipo  = val('rent-tipo');
   const imp   = val('rent-impulsor');
+  const punto = val('rent-punto');
   return window._actividades.filter(a => {
     if (desde && a.evento?.fecha < desde) return false;
     if (hasta && a.evento?.fecha > hasta) return false;
     if (tipo  && a.evento?.tipo !== tipo) return false;
     if (imp   && (a.impulsor?.nombre || '') !== imp) return false;
+    if (punto && clavePunto(a) !== punto) return false;
     return true;
   });
 }
 
+// Rellena el selector de puntos con los que aparecen en los datos
+function actualizarPuntosRent() {
+  const sel = document.getElementById('rent-punto');
+  if (!sel) return;
+
+  const previo = sel.value;
+  const puntos = new Map();
+
+  (window._actividades || []).forEach(a => {
+    puntos.set(clavePunto(a), puntoDe(a));
+  });
+
+  const lista = [...puntos.entries()].sort((x, y) => x[1].localeCompare(y[1], 'es'));
+  sel.innerHTML = '<option value="">Todos los puntos</option>' +
+    lista.map(([clave, nombre]) => `<option value="${e(clave)}">${e(nombre)}</option>`).join('');
+
+  if ([...puntos.keys()].includes(previo)) sel.value = previo;
+}
+
 window.renderRentabilidad = function() {
   const acts = actsRentFiltradas();
+  const modo = (document.getElementById('rent-agrupar')?.value) || 'actividad';
 
   const tbody  = document.getElementById('rent-tbody');
   const empty  = document.getElementById('rent-empty');
   if (!acts.length) { tbody.innerHTML=''; empty.style.display='block'; resetSummary(); renderBarrasRent([]); return; }
   empty.style.display = 'none';
+
+  // Vista agrupada: punto, ciudad o persona
+  if (modo !== 'actividad') return renderRentabilidadAgrupada(acts, modo);
 
   let sumIngr=0, sumCost=0, sumGan=0, roisArr=[], cppsArr=[], sumPersonas=0, sinDatos=0;
   let sumGastosLeg=0, sumCostosAd=0;
@@ -6461,6 +6588,126 @@ window.renderRentabilidad = function() {
   renderBarrasRent(acts);
 };
 
+// ── RENTABILIDAD AGRUPADA (por punto, ciudad o persona) ──
+window.renderRentabilidadAgrupada = function(acts, modo) {
+  const tbody = document.getElementById('rent-tbody');
+  const empty = document.getElementById('rent-empty');
+  if (empty) empty.style.display = 'none';
+
+  const grupos  = agruparRentFilas(acts, modo);
+  const total   = sumarRent(acts);
+  const rois = [], cpps = [];
+
+  const filas = grupos.map(g => {
+    const t = sumarRent(g.acts);
+    if (t.roi !== null) rois.push(t.roi);
+    if (t.cpp !== null) cpps.push(t.cpp);
+
+    const vacia  = t.ingresos === 0 && t.totalCostos === 0;
+    const ganCls = vacia ? 'neutral' : (t.ganancia > 0 ? 'positive' : t.ganancia < 0 ? 'negative' : 'neutral');
+    const roiStr = t.roi !== null ? t.roi.toFixed(1) + '%' : '–';
+    const roiCls = t.roi !== null ? (t.roi >= 0 ? 'positive' : 'negative') : 'neutral';
+
+    const personas    = [...new Set(g.acts.map(a => a.impulsor?.nombre || '').filter(Boolean))];
+    const actividades = [...new Set(g.acts.map(a => a.evento?.nombre || '').filter(Boolean))];
+
+    return `<tr>
+      <td>
+        <strong>${e(g.titulo)}</strong>
+        <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">
+          <span style="background:rgba(255,255,255,.07);border-radius:99px;padding:2px 9px;font-size:10.5px;font-weight:700;color:var(--ink-dim);">
+            ${g.acts.length} registro${g.acts.length > 1 ? 's' : ''}
+          </span>
+          ${personas.length ? `<span style="background:rgba(20,184,166,.12);border-radius:99px;padding:2px 9px;font-size:10.5px;font-weight:700;color:var(--teal);">👥 ${personas.length} persona${personas.length > 1 ? 's' : ''}</span>` : ''}
+          ${g.sub ? `<span style="font-size:10.5px;color:var(--ink-faint);">${e(g.sub)}</span>` : ''}
+        </div>
+        ${actividades.length ? `<div style="font-size:10.5px;color:var(--ink-faint);margin-top:4px;">${e(actividades.slice(0,3).join(' · '))}${actividades.length > 3 ? ' +' + (actividades.length - 3) : ''}</div>` : ''}
+      </td>
+      <td>–</td>
+      <td style="text-align:center;">${t.personas || '–'}</td>
+      <td style="text-align:right;">${fmtCOP(t.gastosLeg)}</td>
+      <td style="text-align:right;">${fmtCOP(t.costosAd)}</td>
+      <td style="text-align:right;font-weight:700;">${fmtCOP(t.totalCostos)}</td>
+      <td style="text-align:right;">${fmtCOP(t.ingresos)}</td>
+      <td class="${ganCls}" style="text-align:right;font-size:15px;">${vacia ? '–' : fmtCOP(t.ganancia)}</td>
+      <td class="${roiCls}" style="text-align:right;">${roiStr}</td>
+      <td class="neutral" style="text-align:right;">${t.cpp !== null ? fmtCOP(t.cpp) : '–'}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn btn-outline btn-sm" onclick="verReportesGrupo('${modo}','${e(g.clave)}')">📋 Ver ${g.acts.length}</button>
+      </td>
+    </tr>`;
+  }).join('');
+
+  tbody.innerHTML = filas + `
+    <tr class="rent-fila-total">
+      <td>
+        <strong>TOTAL GENERAL</strong>
+        <div style="font-size:11px;color:var(--ink-dim);margin-top:3px;">
+          ${acts.length} registro(s) · ${grupos.length} grupo(s)
+        </div>
+      </td>
+      <td></td>
+      <td style="text-align:center;">${total.personas.toLocaleString('es-CO')}</td>
+      <td style="text-align:right;">${fmtCOP(total.gastosLeg)}</td>
+      <td style="text-align:right;">${fmtCOP(total.costosAd)}</td>
+      <td style="text-align:right;font-weight:800;">${fmtCOP(total.totalCostos)}</td>
+      <td style="text-align:right;">${fmtCOP(total.ingresos)}</td>
+      <td class="${total.ganancia >= 0 ? 'positive' : 'negative'}" style="text-align:right;font-size:15px;font-weight:800;">
+        ${fmtCOP(total.ganancia)}
+      </td>
+      <td class="${total.ganancia >= 0 ? 'positive' : 'negative'}" style="text-align:right;">
+        ${total.totalCostos > 0 ? ((total.ganancia / total.totalCostos) * 100).toFixed(1) + '%' : '–'}
+      </td>
+      <td class="neutral" style="text-align:right;">
+        ${total.personas > 0 ? fmtCOP(total.totalCostos / total.personas) : '–'}
+      </td>
+      <td></td>
+    </tr>`;
+
+  const roiProm = rois.length ? (rois.reduce((s, v) => s + v, 0) / rois.length).toFixed(1) + '%' : '–';
+  const cppProm = cpps.length ? fmtCOP(cpps.reduce((s, v) => s + v, 0) / cpps.length) : '–';
+  const margen  = total.ingresos > 0 ? ((total.ganancia / total.ingresos) * 100).toFixed(1) + '%' : '–';
+  const sinDatos = acts.filter(a => { const r = calcRent(a); return r.ingresos === 0 && r.totalCostos === 0; }).length;
+
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  set('rs-ingresos', fmtCOP(total.ingresos));
+  set('rs-costos', fmtCOP(total.totalCostos));
+  set('rs-ganancia', fmtCOP(total.ganancia));
+  set('rs-margen', margen);
+  set('rs-roi', roiProm);
+  set('rs-cpp', cppProm);
+  set('rs-personas', total.personas.toLocaleString('es-CO'));
+  set('rs-sindatos', sinDatos);
+
+  const chipGan = document.getElementById('rs-chip-ganancia');
+  if (chipGan) chipGan.className = `rent-chip ${total.ganancia >= 0 ? 'pos' : 'neg'}`;
+  const chipSin = document.getElementById('rs-chip-sindatos');
+  if (chipSin) chipSin.className = `rent-chip ${sinDatos > 0 ? 'na' : 'teal'}`;
+
+  renderBarrasRent(acts);
+};
+
+// Abre la vista de Personal ya filtrada por ese punto, ciudad o persona
+window.verReportesGrupo = function(modo, clave) {
+  const a = (window._actividades || []).find(x =>
+    modo === 'punto'  ? clavePunto(x) === clave :
+    modo === 'ciudad' ? (x.evento?.ciudad || 'Sin ciudad').trim().toLowerCase() === clave :
+                        String(x.impulsor?.cedula || '').trim() === clave
+  );
+
+  const texto = !a ? clave :
+    modo === 'punto'  ? puntoDe(a) :
+    modo === 'ciudad' ? (a.evento?.ciudad || '') :
+                        (a.impulsor?.nombre || '');
+
+  navigate('ingresos');
+
+  const buscar = document.getElementById('ing-buscar');
+  if (buscar) buscar.value = texto;
+
+  if (typeof renderIngresos === 'function') renderIngresos();
+};
+
 // Barras comparativas de ganancia por actividad
 function renderBarrasRent(acts) {
   const cont = document.getElementById('rent-barras');
@@ -6530,6 +6777,8 @@ window.exportarRentabilidadExcel = async function() {
     return {
       'Actividad': a.evento?.nombre||'', 'Tipo': a.evento?.tipo||'',
       'Fecha': a.evento?.fecha||'', 'Lugar': a.evento?.lugar||'',
+      'Punto': puntoDe(a), 'Ciudad': a.evento?.ciudad||'',
+      'Impulsor': a.impulsor?.nombre||'',
       'Personas': r.personas||0,
       'Gastos legalizados': r.gastosLeg,
       'Costos adicionales': r.costosAd,
