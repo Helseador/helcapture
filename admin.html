@@ -1725,6 +1725,36 @@ td strong, td b { color: var(--ink); font-weight: 700; }
   padding-top: 10px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
 }
+/* ── DIRECCIONES DENTRO DE UNA ACTIVIDAD AGRUPADA ── */
+.rent-direcciones {
+  margin-top: 9px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, .035);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rent-direccion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54px 62px 78px;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.rent-dir-nombre {
+  color: var(--ink-soft);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rent-dir-dato { color: var(--ink-faint); text-align: right; white-space: nowrap; }
+.rent-dir-dato.pos { color: var(--success); font-weight: 700; }
+.rent-dir-dato.neg { color: var(--danger); font-weight: 700; }
+.rent-dir-dato.neu { color: var(--ink-dim); }
 /* ── PAPELERA DE ACTIVIDADES ── */
 .papelera {
   margin-top: 18px;
@@ -2874,7 +2904,8 @@ td strong, td b { color: var(--ink); font-weight: 700; }
           <option value="">Todos los puntos</option>
         </select>
         <select class="filter-select" id="rent-agrupar" onchange="renderRentabilidad()" title="Cómo agrupar la tabla">
-          <option value="actividad">Ver por actividad</option>
+          <option value="registro">Ver por registro</option>
+          <option value="actividad">Ver por actividad (con direcciones)</option>
           <option value="punto">Ver por punto</option>
           <option value="ciudad">Ver por ciudad</option>
           <option value="impulsor">Ver por persona</option>
@@ -6618,15 +6649,49 @@ function clavePunto(a) {
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-// Agrupa los reportes según lo que pida la tabla: actividad, punto, ciudad o persona
+// Agrupa los reportes según lo que pida la tabla: registro, actividad, punto,
+// ciudad o persona.
 function agruparRentFilas(acts, modo) {
-  if (modo === 'actividad') {
+  // Un renglón por captura, como siempre
+  if (modo === 'registro') {
     return acts.map(a => ({
       clave: a.id,
       titulo: a.evento?.nombre || 'Actividad',
       sub: fmtFecha(a.evento?.fecha),
       acts: [a],
     }));
+  }
+
+  // Una actividad puede hacerse en varias direcciones: se juntan sus registros
+  // y se guarda el desglose de cada dirección para mostrarlo dentro de la fila.
+  if (modo === 'actividad') {
+    const porActividad = new Map();
+
+    acts.forEach(a => {
+      const k = claveActividad(a);
+
+      if (!porActividad.has(k)) {
+        porActividad.set(k, {
+          clave: k,
+          titulo: a.evento?.nombre || 'Actividad',
+          sub: fmtFecha(a.evento?.fecha),
+          acts: [],
+          direcciones: new Map(),
+        });
+      }
+
+      const g = porActividad.get(k);
+      g.acts.push(a);
+
+      const dk = clavePunto(a);
+      if (!g.direcciones.has(dk)) {
+        g.direcciones.set(dk, { nombre: puntoDe(a), ciudad: a.evento?.ciudad || '', acts: [] });
+      }
+      g.direcciones.get(dk).acts.push(a);
+    });
+
+    return [...porActividad.values()].sort((x, y) =>
+      String(y.acts[0].evento?.fecha || '').localeCompare(String(x.acts[0].evento?.fecha || '')));
   }
 
   const mapa = new Map();
@@ -6712,7 +6777,7 @@ function actualizarPuntosRent() {
 
 window.renderRentabilidad = function() {
   const acts = actsRentFiltradas();
-  const modo = (document.getElementById('rent-agrupar')?.value) || 'actividad';
+  const modo = (document.getElementById('rent-agrupar')?.value) || 'registro';
 
   const tbody  = document.getElementById('rent-tbody');
   const empty  = document.getElementById('rent-empty');
@@ -6824,7 +6889,28 @@ window.renderRentabilidad = function() {
   renderBarrasRent(acts);
 };
 
-// ── RENTABILIDAD AGRUPADA (por punto, ciudad o persona) ──
+// ── RENTABILIDAD AGRUPADA (por actividad, punto, ciudad o persona) ──
+// Dentro de una actividad se listan sus direcciones: la misma actividad puede
+// hacerse en varias sedes o ciudades.
+function renderDireccionesGrupo(direcciones) {
+  const filas = [...direcciones.entries()]
+    .sort((x, y) => y[1].acts.length - x[1].acts.length)
+    .map(([clave, d]) => {
+      const t = sumarRent(d.acts);
+      const ciudad = d.ciudad ? ` · ${e(d.ciudad)}` : '';
+      const cls = t.ganancia > 0 ? 'pos' : t.ganancia < 0 ? 'neg' : 'neu';
+
+      return `<div class="rent-direccion">
+        <span class="rent-dir-nombre">📍 ${e(d.nombre)}${ciudad}</span>
+        <span class="rent-dir-dato">${d.acts.length} reg${d.acts.length > 1 ? 's' : ''}</span>
+        <span class="rent-dir-dato">${t.personas} asist.</span>
+        <span class="rent-dir-dato ${cls}">${fmtCOP(t.ganancia)}</span>
+      </div>`;
+    }).join('');
+
+  return `<div class="rent-direcciones">${filas}</div>`;
+}
+
 window.renderRentabilidadAgrupada = function(acts, modo) {
   const tbody = document.getElementById('rent-tbody');
   const empty = document.getElementById('rent-empty');
@@ -6858,6 +6944,7 @@ window.renderRentabilidadAgrupada = function(acts, modo) {
           ${g.sub ? `<span style="font-size:10.5px;color:var(--ink-faint);">${e(g.sub)}</span>` : ''}
         </div>
         ${actividades.length ? `<div style="font-size:10.5px;color:var(--ink-faint);margin-top:4px;">${e(actividades.slice(0,3).join(' · '))}${actividades.length > 3 ? ' +' + (actividades.length - 3) : ''}</div>` : ''}
+        ${g.direcciones ? renderDireccionesGrupo(g.direcciones) : ''}
       </td>
       <td>–</td>
       <td style="text-align:center;">${t.personas || '–'}</td>
@@ -6923,18 +7010,20 @@ window.renderRentabilidadAgrupada = function(acts, modo) {
   renderBarrasRent(acts);
 };
 
-// Abre la vista de Personal ya filtrada por ese punto, ciudad o persona
+// Abre la vista de Personal ya filtrada por actividad, punto, ciudad o persona
 window.verReportesGrupo = function(modo, clave) {
   const a = (window._actividades || []).find(x =>
-    modo === 'punto'  ? clavePunto(x) === clave :
-    modo === 'ciudad' ? (x.evento?.ciudad || 'Sin ciudad').trim().toLowerCase() === clave :
-                        String(x.impulsor?.cedula || '').trim() === clave
+    modo === 'actividad' ? claveActividad(x) === clave :
+    modo === 'punto'     ? clavePunto(x) === clave :
+    modo === 'ciudad'    ? (x.evento?.ciudad || 'Sin ciudad').trim().toLowerCase() === clave :
+                           String(x.impulsor?.cedula || '').trim() === clave
   );
 
   const texto = !a ? clave :
-    modo === 'punto'  ? puntoDe(a) :
-    modo === 'ciudad' ? (a.evento?.ciudad || '') :
-                        (a.impulsor?.nombre || '');
+    modo === 'actividad' ? (a.evento?.nombre || '') :
+    modo === 'punto'     ? puntoDe(a) :
+    modo === 'ciudad'    ? (a.evento?.ciudad || '') :
+                           (a.impulsor?.nombre || '');
 
   navigate('ingresos');
 
