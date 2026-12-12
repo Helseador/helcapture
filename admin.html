@@ -3793,6 +3793,22 @@ window.verDetalle = function(id) {
     </div>`;
   }
 
+  // Lista de asistentes con nombre y documento
+  const asistentes = (a.asistentesLista || []).filter(Boolean);
+  if (asistentes.length) {
+    html += `<div class="section-block">
+      <div class="section-block-title">👥 Asistentes (${asistentes.length})</div>
+      <table class="ref-table-mini">
+        <thead><tr><th>Nombre</th><th>Documento</th><th>Teléfono</th></tr></thead>
+        <tbody>${asistentes.map(p => `<tr>
+          <td>${e(p.nombre || '–')}</td>
+          <td>${e(p.documento || '–')}</td>
+          <td>${e(p.telefono || '–')}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+  }
+
   // Muestreo
   if (a.muestreo?.activo) {
     html += `<div class="section-block">
@@ -4262,6 +4278,31 @@ window.exportarExcel = async function() {
     const ws = hojaFormateada(rowsGastos, [34, 20, 12, 24, 30, 15, 14]);
     const total = rowsGastos.reduce((s, r) => s + r.Valor, 0);
     XLSX.utils.book_append_sheet(wb, filaTotales(ws, ['TOTAL', '', '', '', '', '', total]), 'Gastos');
+  }
+
+  // Hoja 7: Asistentes (lista con nombre y documento)
+  const rowsAsistentes = [];
+  acts.forEach(a => {
+    (a.asistentesLista || []).filter(Boolean).forEach(p => {
+      if (!String(p.nombre || '').trim() && !String(p.documento || '').trim()) return;
+      rowsAsistentes.push({
+        'Evento': a.evento?.nombre || '',
+        'Fecha': a.evento?.fecha || '',
+        'Punto': puntoDe(a),
+        'Ciudad': a.evento?.ciudad || '',
+        'Impulsor': nomImpulsor(a),
+        'Nombre': p.nombre || '',
+        'Documento': p.documento || '',
+        'Teléfono': p.telefono || '',
+      });
+    });
+  });
+  if (rowsAsistentes.length) {
+    XLSX.utils.book_append_sheet(
+      wb,
+      hojaFormateada(rowsAsistentes, [34, 12, 26, 16, 20, 30, 16, 16]),
+      'Asistentes'
+    );
   }
 
   const nombre = `HelCapture_Informe_${new Date().toISOString().split('T')[0]}.xlsx`;

@@ -349,10 +349,39 @@ input:checked+.toggle-slider:before{transform:translateX(20px);}
 .btn-source:active{background:var(--teal-light);border-color:var(--teal);color:var(--teal-dark);}
 input[type=file]{display:none;}
 
+/* Navegación entre secciones */
+.seccion-nav-wrap{
+  position:sticky;top:0;z-index:20;
+  margin:0 -16px 14px;padding:8px 16px;
+  background:rgba(255,255,255,.94);
+  backdrop-filter:blur(8px);
+}
+.seccion-nav{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+.seccion-nav::-webkit-scrollbar{display:none;}
+.seccion-chip{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;
+  padding:8px 13px;border:0;border-radius:99px;
+  background:var(--g100);color:var(--g500);
+  font-family:inherit;font-size:12px;font-weight:700;white-space:nowrap;
+  cursor:pointer;transition:background .15s,color .15s,transform .12s;
+}
+.seccion-chip:active{transform:scale(.96);}
+.seccion-chip.on{background:var(--teal);color:#fff;box-shadow:0 4px 12px rgba(20,184,166,.3);}
+.seccion-chip.hecho{background:rgba(16,185,129,.13);color:#047857;}
+.seccion-chip.on.hecho{background:var(--teal);color:#fff;}
+.seccion-chip .chip-punto{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.45;}
+.seccion-chip.hecho .chip-punto{opacity:1;}
+
 /* Refs y gastos */
 .ref-list{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;}
 .ref-item{display:grid;grid-template-columns:1fr 80px 34px;gap:6px;align-items:center;}
 .ref-item input{margin:0;}
+.asistente-item{display:grid;grid-template-columns:1.4fr 1fr 1fr 34px;gap:6px;align-items:center;}
+.asistente-item input{margin:0;font-size:13px;padding:10px;}
+@media (max-width:400px){
+  .asistente-item{grid-template-columns:1fr 1fr 34px;}
+  .asistente-item input:nth-child(3){grid-column:1 / span 2;}
+}
 .btn-icon{background:none;border:1.5px solid var(--g200);border-radius:9px;width:34px;height:44px;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;color:var(--danger);flex-shrink:0;transition:all 0.15s;}
 .btn-icon:active{background:rgba(239,68,68,0.08);}
 .btn-add-ref{
@@ -679,6 +708,11 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
       </div>
     </div>
 
+    <!-- NAVEGACIÓN ENTRE SECCIONES -->
+    <div class="seccion-nav-wrap">
+      <div class="seccion-nav" id="seccion-nav"></div>
+    </div>
+
     <!-- 1 · EVENTO -->
     <div class="section-toggle">
       <div class="section-toggle-header active" id="hdr-evento" data-acc="evento">
@@ -737,6 +771,13 @@ button,.btn-source,.btn-submit,.btn-back,.btn-primary,.btn-login,.btn-new,
           <label>Número de asistentes *</label>
           <input type="number" id="asistentes" placeholder="Ej. 45" inputmode="numeric" min="0">
         </div>
+
+        <div class="field">
+          <label>Lista de asistentes <span class="optional-tag">opcional</span></label>
+          <div class="ref-list" id="asistentes-lista"></div>
+          <button class="btn-add-ref" id="btn-add-asistente">+ Agregar asistente</button>
+        </div>
+
         <div class="geo-pill">
           <span class="geo-pill-icon">📍</span>
           <div>
@@ -1103,6 +1144,7 @@ const fotos = { generales:[], muestreo:[], ventas:[], obsequios:[] };
 const refs  = { ventas:[], obsequios:[] };
 let gastos  = [];
 let facturas = [];   // { nombre, tipo, size, file, preview? }
+let listaAsistentes = [];   // { nombre, documento, telefono }
 
 // ── BORRADOR (localStorage) ──
 // Guarda el texto capturado para que un cierre del navegador o un corte de red
@@ -1288,6 +1330,7 @@ function guardarBorrador(){
       campos, checks,
       refs:   { ventas: refs.ventas.filter(Boolean), obsequios: refs.obsequios.filter(Boolean) },
       gastos: gastos.filter(Boolean),
+      asistentes: listaAsistentes.filter(Boolean),
       geo,
       // El reporte ya enviado sigue siendo el mismo todo el día
       reporteId: _reporteId,
@@ -1360,6 +1403,7 @@ async function restaurarBorrador(d){
   restaurarRefs('ventas',    d.refs?.ventas);
   restaurarRefs('obsequios', d.refs?.obsequios);
   restaurarGastos(d.gastos);
+  restaurarAsistentes(d.asistentes);
 
   // El formulario arranca con una fila vacía en cada sección activa
   if($('chk-ventas').checked    && refs.ventas.length===0)    addRef('ventas');
@@ -1446,9 +1490,18 @@ function abrirSeccion(nombre){
   const body = $('body-'+nombre);
   const hdr  = $('hdr-'+nombre);
   if(!body) return;
+
+  // Se cierra la demás: una sección abierta a la vez evita perderse
+  SECCIONES_NAV.forEach(s => {
+    if (s.id === nombre) return;
+    $('body-' + s.id)?.classList.remove('open');
+    $('hdr-'  + s.id)?.classList.remove('active');
+  });
+
   body.classList.add('open');
   if(hdr) hdr.classList.add('active');
-  setTimeout(()=>{ body.scrollIntoView({behavior:'smooth', block:'center'}); }, 60);
+  setTimeout(()=>{ body.scrollIntoView({behavior:'smooth', block:'start'}); }, 60);
+  setTimeout(renderNavSecciones, 30);
 }
 
 // Lo que impide enviar. El cierre y el impacto NO están aquí: se completan al
@@ -1517,7 +1570,68 @@ function actualizarProgreso(){
   fill.style.background = hechos === total
     ? 'linear-gradient(90deg,#10B981,#34D399)'
     : 'linear-gradient(90deg,var(--teal),#22D3EE)';
+
+  renderNavSecciones();
 }
+
+// ── NAVEGACIÓN ENTRE SECCIONES ──
+// Una tira pegajosa con las seis secciones: dice cuál está abierta y cuáles ya
+// están completas, y salta a la que se toque. Evita perderse en el formulario.
+const SECCIONES_NAV = [
+  { id:'evento',    icono:'📋', nombre:'Evento' },
+  { id:'muestreo',  icono:'🧪', nombre:'Muestreo' },
+  { id:'ventas',    icono:'💰', nombre:'Ventas' },
+  { id:'obsequios', icono:'🎁', nombre:'Obsequios' },
+  { id:'gastos',    icono:'🧾', nombre:'Gastos' },
+  { id:'cierre',    icono:'🎯', nombre:'Cierre' },
+];
+
+function estadoDeSeccion(id){
+  if (id === 'evento') {
+    const datos = ['nombre-evento','tipo-evento','fecha-evento','lugar-evento','asistentes']
+      .every(x => ($(x).value || '').trim() !== '');
+    const fotosOk = fotos.generales.length > 0 || (_yaSubidas.generales || []).length > 0;
+    return datos && fotosOk ? 'hecho' : 'pendiente';
+  }
+
+  if (id === 'gastos') {
+    const hayGastos = (gastos || []).some(g => g && (String(g.concepto||'').trim() || String(g.valor||'').trim()));
+    const facs = facturas.length > 0 || (_yaSubidas.facturas || []).length > 0;
+    return (hayGastos && facs) ? 'hecho' : 'pendiente';
+  }
+
+  if (id === 'cierre') {
+    return ($('desc-actividad').value.trim() && $('impacto').value.trim()) ? 'hecho' : 'pendiente';
+  }
+
+  // Muestreo, ventas y obsequios solo cuentan si están activados
+  const chk = $('chk-' + id);
+  if (!chk || !chk.checked) return 'apagada';
+  const conFotos = fotos[id].length > 0 || (_yaSubidas[id] || []).length > 0;
+  return conFotos ? 'hecho' : 'pendiente';
+}
+
+function renderNavSecciones(){
+  const cont = $('seccion-nav');
+  if (!cont) return;
+
+  cont.innerHTML = SECCIONES_NAV.map(s => {
+    const estado = estadoDeSeccion(s.id);
+    const abierta = $('body-' + s.id)?.classList.contains('open');
+    const clases = ['seccion-chip'];
+    if (abierta) clases.push('on');
+    if (estado === 'hecho') clases.push('hecho');
+
+    return `<button class="${clases.join(' ')}" onclick="irASeccion('${s.id}')">
+      <span class="chip-punto"></span>${s.icono} ${s.nombre}
+    </button>`;
+  }).join('');
+}
+
+window.irASeccion = function(id){
+  abrirSeccion(id);
+  renderNavSecciones();
+};
 
 // ── DATOS DEL EVENTO: se toman de la actividad ──
 // El coordinador ya llenó nombre, tipo, fecha y lugar al crear la actividad.
@@ -1687,6 +1801,7 @@ function toggleSeccion(nombre, forzar){
   $('hdr-'+nombre).classList.toggle('active',activo);
   if(activo&&nombre==='ventas'&&refs.ventas.length===0) addRef('ventas');
   if(activo&&nombre==='obsequios'&&refs.obsequios.length===0) addRef('obsequios');
+  setTimeout(() => renderNavSecciones(), 20);
 }
 
 // ── REFS ──
@@ -1755,6 +1870,63 @@ function agregarFacturas(input, tipo){
   });
   if(files.length > restantes) toast(`Solo se agregaron ${restantes} archivos (máximo ${MAX})`,'error');
   input.value = '';
+}
+
+// ── LISTA DE ASISTENTES (opcional) ──
+// El número de asistentes sigue mandando; esta lista es el detalle con nombre
+// y documento, y sale en el Excel del panel.
+function restaurarAsistentes(lista){
+  listaAsistentes = [];
+  const cont = $('asistentes-lista');
+  if (cont) cont.innerHTML = '';
+
+  (lista || []).forEach(p => {
+    addAsistente();
+    const idx = listaAsistentes.length - 1;
+    const filas = cont.querySelectorAll('.asistente-item');
+    const fila = filas[idx];
+    if (!fila) return;
+
+    const inputs = fila.querySelectorAll('input');
+    inputs[0].value = p.nombre || '';
+    inputs[1].value = p.documento || '';
+    inputs[2].value = p.telefono || '';
+
+    listaAsistentes[idx] = {
+      nombre: inputs[0].value,
+      documento: inputs[1].value,
+      telefono: inputs[2].value,
+    };
+  });
+}
+
+function addAsistente(){
+  const list = $('asistentes-lista');
+  if (!list) return;
+
+  const idx = listaAsistentes.length;
+  listaAsistentes.push({ nombre:'', documento:'', telefono:'' });
+
+  const div = document.createElement('div');
+  div.className = 'asistente-item';
+  div.innerHTML = `
+    <input type="text" placeholder="Nombre" autocomplete="off">
+    <input type="text" placeholder="Documento" inputmode="numeric" autocomplete="off">
+    <input type="tel" placeholder="Teléfono" inputmode="tel" autocomplete="off">
+    <button class="btn-icon" title="Quitar">×</button>`;
+
+  const inputs = div.querySelectorAll('input');
+  inputs[0].addEventListener('input', ev => listaAsistentes[idx].nombre = ev.target.value);
+  inputs[1].addEventListener('input', ev => listaAsistentes[idx].documento = ev.target.value);
+  inputs[2].addEventListener('input', ev => listaAsistentes[idx].telefono = ev.target.value);
+
+  div.querySelector('.btn-icon').addEventListener('click', () => {
+    div.remove();
+    listaAsistentes[idx] = null;
+  });
+
+  list.appendChild(div);
+  inputs[0].focus();
 }
 
 // ── GASTOS ──
@@ -2481,6 +2653,13 @@ async function enviarActividad(){
       ventas:     $('chk-ventas').checked    ? {activo:true, referencias:refsLimpias(refs.ventas),    observaciones:$('ventas-obs').value.trim(),   fotos:urlsVen}  : {activo:false},
       obsequios:  $('chk-obsequios').checked ? {activo:true, referencias:refsLimpias(refs.obsequios), observaciones:$('obsequios-obs').value.trim(), fotos:urlsObs} : {activo:false},
       gastos:     { items: gastosLimpios, observaciones: $('gastos-obs').value.trim() },
+      asistentesLista: (listaAsistentes || [])
+        .filter(p => p && (String(p.nombre||'').trim() || String(p.documento||'').trim()))
+        .map(p => ({
+          nombre:    String(p.nombre||'').trim(),
+          documento: String(p.documento||'').trim(),
+          telefono:  String(p.telefono||'').trim(),
+        })),
       facturas:   urlsFac,
       cierre: {
         descripcion:       desc,
@@ -2547,6 +2726,8 @@ async function enviarActividad(){
 function nuevaActividad(){
   geo=null; fotos.generales=[]; fotos.muestreo=[]; fotos.ventas=[]; fotos.obsequios=[];
   refs.ventas=[]; refs.obsequios=[]; gastos=[]; facturas=[];
+  listaAsistentes=[];
+  const contAsis = $('asistentes-lista'); if (contAsis) contAsis.innerHTML = '';
   fallosSubida=[]; _enviando=false;
   borrarBorrador(); _enviado=false; _editandoEvento=false;
   // Se cierra el día: el próximo envío vuelve a crear reporte
@@ -2651,6 +2832,7 @@ function actualizarResumenExito(){
   el.textContent = `${plantillaActual?.nombre || ''} · ${fotos} foto(s) · ${soportes} soporte(s)`;
 }
 $('btn-add-gasto').addEventListener('click', addGasto);
+$('btn-add-asistente').addEventListener('click', addAsistente);
 $('btn-add-ventas').addEventListener('click', ()=>addRef('ventas'));
 $('btn-add-obsequios').addEventListener('click', ()=>addRef('obsequios'));
 
