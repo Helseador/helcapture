@@ -2701,6 +2701,12 @@ td strong, td b { color: var(--ink); font-weight: 700; }
           <div class="report-desc">Excel de gastos con concepto, valor y punto de venta para trámite contable.</div>
           <div class="report-format"><span class="badge success">XLSX</span></div>
         </div>
+        <div class="report-card" onclick="exportarAsistentesExcel()">
+          <div class="report-icon">🪑</div>
+          <div class="report-title">Lista de asistentes</div>
+          <div class="report-desc">Excel con una fila por asistente: evento, punto, nombre, documento, teléfono, hora de llegada y de salida.</div>
+          <div class="report-format"><span class="badge success">XLSX</span></div>
+        </div>
       </div>
     </div>
 
@@ -3026,6 +3032,16 @@ td strong, td b { color: var(--ink); font-weight: 700; }
                     <button type="button" class="btn btn-teal btn-sm" onclick="aplicarSeleccionConstructor()">Generar con lo elegido</button>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <div class="cfg-por-persona">
+              <label>
+                <input type="checkbox" id="cfg-por-persona">
+                Generar un PPTX por cada persona que capturó
+              </label>
+              <div class="cfg-por-persona-ayuda">
+                Si elegiste varios registros, sale una presentación independiente por persona.
               </div>
             </div>
           </div>
@@ -3799,11 +3815,13 @@ window.verDetalle = function(id) {
     html += `<div class="section-block">
       <div class="section-block-title">👥 Asistentes (${asistentes.length})</div>
       <table class="ref-table-mini">
-        <thead><tr><th>Nombre</th><th>Documento</th><th>Teléfono</th></tr></thead>
+        <thead><tr><th>Nombre</th><th>Documento</th><th>Teléfono</th><th>Llegada</th><th>Salida</th></tr></thead>
         <tbody>${asistentes.map(p => `<tr>
           <td>${e(p.nombre || '–')}</td>
           <td>${e(p.documento || '–')}</td>
           <td>${e(p.telefono || '–')}</td>
+          <td>${e(p.horaLlegada || '–')}</td>
+          <td>${e(p.horaSalida || '–')}</td>
         </tr>`).join('')}</tbody>
       </table>
     </div>`;
@@ -4294,13 +4312,15 @@ window.exportarExcel = async function() {
         'Nombre': p.nombre || '',
         'Documento': p.documento || '',
         'Teléfono': p.telefono || '',
+        'Hora de llegada': p.horaLlegada || '',
+        'Hora de salida': p.horaSalida || '',
       });
     });
   });
   if (rowsAsistentes.length) {
     XLSX.utils.book_append_sheet(
       wb,
-      hojaFormateada(rowsAsistentes, [34, 12, 26, 16, 20, 30, 16, 16]),
+      hojaFormateada(rowsAsistentes, [34, 12, 26, 16, 20, 30, 16, 16, 14, 14]),
       'Asistentes'
     );
   }
@@ -4417,10 +4437,25 @@ async function pdfBloqueFotos(doc, fotos, y, etiqueta) {
 
   const W = 58, H = 44, GAP = 4;
   let x = PDF_MARGEN;
-  for (const b64 of b64s) {
+
+  const conUrl = (fotos || []).filter(f => f && (f.url || f.dataUrl));
+
+  for (let i = 0; i < b64s.length; i++) {
+    const b64 = b64s[i];
+    const foto = conUrl[i] || {};
+
     if (y + H > PDF_PIE) { doc.addPage(); y = 24; x = PDF_MARGEN; }
     if (x + W > 196) { x = PDF_MARGEN; y += H + GAP; }
     try { doc.addImage(b64, x, y, W, H); } catch (e) { /* se omite */ }
+
+    // Etiqueta de dónde se tomó
+    const pie = [foto.punto, foto.quien].filter(Boolean).join(' · ');
+    if (pie) {
+      doc.setFontSize(6.5);
+      doc.setTextColor(120, 130, 145);
+      doc.text(pie.slice(0, 42), x + W / 2, y + H + 3, { align: 'center' });
+    }
+
     x += W + GAP;
   }
   return y + H + GAP + 5;
@@ -4640,10 +4675,34 @@ async function _generarPPTX() {
   }
 
   // Agrega un slide de fotos con grid automático (máx 6 fotos por slide)
-  async function agregarSlidesFotos(pptx, titulo, etiqueta, fotosArr) {
+  // Fotos agrupadas por el punto donde se tomaron: si el informe junta varias
+  // direcciones, cada una va en sus propias laminas con su etiqueta.
+  async function agregarSlidesFotos(pptx, titulo, etiqueta, fotosArr, yaAgrupado) {
     if (!fotosArr || !fotosArr.length) return;
+
+    if (!yaAgrupado) {
+      const conPunto = fotosArr.filter(f => f && f.punto);
+
+      if (conPunto.length) {
+        const porPunto = new Map();
+
+        fotosArr.forEach(f => {
+          const k = (f && f.punto) || 'Sin punto';
+          if (!porPunto.has(k)) porPunto.set(k, []);
+          porPunto.get(k).push(f);
+        });
+
+        for (const [punto, lista] of porPunto) {
+          const etq = etiqueta ? `${etiqueta} · ${punto}` : punto;
+          await agregarSlidesFotos(pptx, titulo, etq, lista, true);
+        }
+        return;
+      }
+    }
+
     const MAX_POR_SLIDE = 6;
-    const b64s = await window.fotosABase64(fotosArr, (h, t) =>
+    const conUrl = fotosArr.filter(f => f && (f.url || f.dataUrl));
+    const b64s = await window.fotosABase64(conUrl, (h, t) =>
       progresoActualizar((100 * h) / t, `Fotos ${etiqueta}: ${h}/${t}`));
     if (!b64s.length) return;
 
@@ -4671,6 +4730,16 @@ async function _generarPPTX() {
         try {
           slide.addImage({ data: b64, x, y, w: W, h: H, sizing: { type: 'contain', w: W, h: H } });
         } catch(e) { console.warn('Error agregando foto al PPTX:', e); }
+
+        // Etiqueta de dónde se tomó la foto
+        const foto = conUrl[i + idx];
+        const pie = [foto?.punto, foto?.quien].filter(Boolean).join(' · ');
+        if (pie) {
+          slide.addText(pie, {
+            x, y: y + H - 0.26, w: W, h: 0.26,
+            fontSize: 8, color: '64748B', align: 'center', fontFace: 'Segoe UI',
+          });
+        }
       });
 
       // Número de página del grupo
@@ -5083,6 +5152,15 @@ function fusionarReportes(lista) {
   const primero = lista[0];
   const juntar = (fn) => lista.flatMap(a => (fn(a) || []).filter(Boolean));
 
+  // Las fotos guardan de dónde salieron: punto y quién las tomó. Así el
+  // informe las agrupa por dirección y rotula cada una.
+  const juntarFotos = (fn) => lista.flatMap(a =>
+    (fn(a) || []).filter(Boolean).map(f => {
+      if (!f || typeof f !== 'object') return f;
+      return { ...f, punto: f.punto || puntoDe(a), quien: f.quien || a.impulsor?.nombre || '' };
+    })
+  );
+
   const unirTexto = fn => lista
     .map(a => ({ quien: a.impulsor?.nombre || '', texto: String(fn(a) || '').trim() }))
     .filter(x => x.texto)
@@ -5105,25 +5183,25 @@ function fusionarReportes(lista) {
     },
     ubicacion: primero.ubicacion || null,
 
-    fotosGenerales: juntar(a => a.fotosGenerales),
+    fotosGenerales: juntarFotos(a => a.fotosGenerales),
 
     muestreo: {
       activo: lista.some(a => a.muestreo?.activo),
       descripcion: unirTexto(a => a.muestreo?.descripcion),
       observaciones: unirTexto(a => a.muestreo?.observaciones),
-      fotos: juntar(a => a.muestreo?.fotos),
+      fotos: juntarFotos(a => a.muestreo?.fotos),
     },
     ventas: {
       activo: lista.some(a => a.ventas?.activo),
       referencias: juntar(a => a.ventas?.referencias),
       observaciones: unirTexto(a => a.ventas?.observaciones),
-      fotos: juntar(a => a.ventas?.fotos),
+      fotos: juntarFotos(a => a.ventas?.fotos),
     },
     obsequios: {
       activo: lista.some(a => a.obsequios?.activo),
       referencias: juntar(a => a.obsequios?.referencias),
       observaciones: unirTexto(a => a.obsequios?.observaciones),
-      fotos: juntar(a => a.obsequios?.fotos),
+      fotos: juntarFotos(a => a.obsequios?.fotos),
     },
     gastos: {
       items: gastosItems,
@@ -5968,11 +6046,11 @@ function fotosEnRejilla(pptx, slide, fotos, opts) {
   return filas * (alto + gap);
 }
 
-window.exportarConstructorPPTX = async function() {
+async function construirPPTXConstructor() {
   const s = window._constructorState;
-  if (!s.actividadId) { showToast('Selecciona una actividad primero','error'); return; }
+  if (!s.actividadId) { showToast('Selecciona una actividad primero','error'); return null; }
   const a = s.actividad || window._actividades.find(x => x.id === s.actividadId);
-  if (!a) return;
+  if (!a) return null;
 
   const b64Map = await mapaFotosBase64(a);
 
@@ -6266,9 +6344,64 @@ window.exportarConstructorPPTX = async function() {
     x:0.85, y:4.7, w:11, h:0.4, fontSize:12, color:PPT.cyan, fontFace:'Segoe UI',
   });
 
-  const nombre = `${titulo.replace(/\s+/g,'_')}_${fecha||'informe'}.pptx`;
+  const sufijo = (window._constructorState._porPersona && a.impulsor?.nombre)
+    ? '_' + a.impulsor.nombre.replace(/\s+/g, '_')
+    : '';
+  const nombre = `${titulo.replace(/\s+/g,'_')}${sufijo}_${fecha||'informe'}.pptx`;
   const pptxBlob = await pptx.write({ outputType: 'blob' });
-  await window.mostrarModalInforme(pptxBlob, nombre, 'pptx', '📊');
+  return { blob: pptxBlob, nombre };
+}
+
+// Descarga directa, para cuando salen varias presentaciones seguidas
+function descargarBlob(blob, nombre) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+window.exportarConstructorPPTX = async function() {
+  const s = window._constructorState;
+  if (!s.actividadId) { showToast('Selecciona una actividad primero','error'); return; }
+
+  const porPersona = document.getElementById('cfg-por-persona')?.checked;
+  const claves = [...(window._cfgSeleccion || [])];
+  const lista = claves.length ? reportesDeSeleccion(claves) : [];
+
+  // Un PPTX por cada persona que capturó
+  if (porPersona && lista.length > 1) {
+    const previa = s.actividad;
+    const previaId = s.actividadId;
+
+    s._porPersona = true;
+    try {
+      progresoMostrar('Generando presentaciones...');
+
+      for (let i = 0; i < lista.length; i++) {
+        s.actividad = lista[i];
+        s.actividadId = lista[i].id;
+        progresoActualizar((i / lista.length) * 100, `Presentación ${i + 1} de ${lista.length}`);
+
+        const r = await construirPPTXConstructor();
+        if (r) descargarBlob(r.blob, r.nombre);
+
+        await new Promise(res => setTimeout(res, 700));
+      }
+    } finally {
+      progresoOcultar();
+      s.actividad = previa;
+      s.actividadId = previaId;
+      s._porPersona = false;
+    }
+
+    showToast(`${lista.length} presentaciones, una por persona`, 'success');
+    return;
+  }
+
+  const r = await construirPPTXConstructor();
+  if (r) await window.mostrarModalInforme(r.blob, r.nombre, 'pptx', '📊');
 };
 
 // ══════════════════════════════════════════
@@ -7456,6 +7589,54 @@ window.exportarIngresosExcel = async function() {
   const blob = new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })],
     { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   await window.mostrarModalInforme(blob, nombre, 'xlsx', '👥');
+};
+
+// ── LISTA DE ASISTENTES (Excel) ──
+// Una fila por persona que asistió, con su hora de llegada y de salida.
+window.exportarAsistentesExcel = async function() {
+  const acts = getActividadesFiltradas();
+
+  const rows = [];
+  acts.forEach(a => {
+    (a.asistentesLista || []).filter(Boolean).forEach(p => {
+      if (!String(p.nombre || '').trim() && !String(p.documento || '').trim()) return;
+      rows.push({
+        'Evento': a.evento?.nombre || '',
+        'Fecha': a.evento?.fecha || '',
+        'Punto': puntoDe(a),
+        'Ciudad': a.evento?.ciudad || '',
+        'Impulsor': nomImpulsor(a),
+        'Nombre': p.nombre || '',
+        'Documento': p.documento || '',
+        'Teléfono': p.telefono || '',
+        'Hora de llegada': p.horaLlegada || '',
+        'Hora de salida': p.horaSalida || '',
+      });
+    });
+  });
+
+  if (!rows.length) {
+    showToast('No hay asistentes registrados en ese alcance', 'error');
+    return;
+  }
+
+  rows.sort((x, y) =>
+    String(x['Fecha']).localeCompare(String(y['Fecha'])) ||
+    String(x['Evento']).localeCompare(String(y['Evento']), 'es') ||
+    String(x['Nombre']).localeCompare(String(y['Nombre']), 'es'));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    hojaFormateada(rows, [34, 12, 26, 16, 20, 30, 16, 16, 14, 14]),
+    'Asistentes'
+  );
+
+  const nombre = `HelCapture_Asistentes_${new Date().toISOString().split('T')[0]}.xlsx`;
+  const blob = new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+
+  await window.mostrarModalInforme(blob, nombre, 'xlsx', '🪑');
 };
 
 // ── CÓDIGO DE JORNADA ──
