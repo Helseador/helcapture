@@ -2225,6 +2225,19 @@ td strong, td b { color: var(--ink); font-weight: 700; }
 .preview-ref-table tr:last-child td { border-bottom: 0; }
 .preview-ref-table tr:nth-child(even) td { background: #F8FAFC; }
 .preview-foto-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.preview-foto-pie {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 3px 5px;
+  background: rgba(15, 23, 42, .72);
+  color: #fff;
+  font-size: 8.5px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .preview-foto-item {
   position: relative;
   width: 108px;
@@ -4630,6 +4643,19 @@ window.generarPDF = async function() {
           facturas.map(f => [f.nombre || 'Archivo', (f.tipo || '').toUpperCase(),
             f.size ? Math.round(f.size / 1024) + ' KB' : '–']), y);
       }
+
+      // Lista de asistentes con hora de llegada y de salida
+      const asistentesPdf = (a.asistentesLista || []).filter(Boolean);
+      if (asistentesPdf.length) {
+        y = pdfSubtitulo(doc, `Asistentes (${asistentesPdf.length})`, y);
+        y = pdfTabla(doc, ['Nombre', 'Documento', 'Llegada', 'Salida'],
+          asistentesPdf.map(p => [
+            p.nombre || '–',
+            p.documento || '–',
+            p.horaLlegada || '–',
+            p.horaSalida || '–',
+          ]), y);
+      }
     }
 
     // ── Pie de página ──
@@ -4837,6 +4863,37 @@ async function _generarPPTX() {
     }
     if (a.cierre?.personasImpactadas) {
       slide.addText(`Personas impactadas: ${a.cierre.personasImpactadas}`, { x:0.3, y:ty, w:12.5, h:0.35, fontSize:10, color: TEAL2, italic:true });
+    }
+
+    // ── ASISTENTES (si los registró la captura) ──
+    const asistentesSlide = (a.asistentesLista || []).filter(Boolean).slice(0, 16);
+    if (asistentesSlide.length) {
+      const slideAsis = pptx.addSlide();
+      slideAsis.background = { color: 'FFFFFF' };
+      headerSlide(slideAsis, a.evento?.nombre || 'Actividad', `Asistentes (${(a.asistentesLista || []).length})`);
+
+      const filas = [
+        [
+          { text:'Nombre',    options:{ bold:true, color:'FFFFFF', fill:NAVY, fontSize:10 } },
+          { text:'Documento', options:{ bold:true, color:'FFFFFF', fill:NAVY, fontSize:10 } },
+          { text:'Llegada',   options:{ bold:true, color:'FFFFFF', fill:NAVY, fontSize:10, align:'center' } },
+          { text:'Salida',    options:{ bold:true, color:'FFFFFF', fill:NAVY, fontSize:10, align:'center' } },
+        ],
+        ...asistentesSlide.map((p, i) => [
+          { text:String(p.nombre || '—'),    options:{ fontSize:10, color:GRAY, fill: i % 2 ? 'F1F5F9' : 'FFFFFF' } },
+          { text:String(p.documento || '—'), options:{ fontSize:10, color:GRAY, fill: i % 2 ? 'F1F5F9' : 'FFFFFF' } },
+          { text:String(p.horaLlegada || '—'), options:{ fontSize:10, color:GRAY, fill: i % 2 ? 'F1F5F9' : 'FFFFFF', align:'center' } },
+          { text:String(p.horaSalida || '—'),  options:{ fontSize:10, color:GRAY, fill: i % 2 ? 'F1F5F9' : 'FFFFFF', align:'center' } },
+        ]),
+      ];
+
+      slideAsis.addTable(filas, {
+        x:0.4, y:1.3, w:12.5,
+        colW:[5.3, 3.2, 2.0, 2.0],
+        border:{ type:'solid', color:'E2E8F0', pt:0.5 },
+        rowH:0.3,
+        autoPage:false,
+      });
     }
 
     // ── SLIDES DE FOTOS por sección ──
@@ -5074,13 +5131,13 @@ window._constructorState = {
 
 const SECCIONES_DEF = [
   { key:'general',   label:'Datos del evento',     icon:'📋', always: true },
-  { key:'fotos',     label:'Fotos del evento',      icon:'📸' },
-  { key:'muestreo',  label:'Muestreo',              icon:'🧪' },
+  { key:'fotos',     label:'Fotos del evento',      icon:'📸' },  { key:'muestreo',  label:'Muestreo',              icon:'🧪' },
   { key:'ventas',    label:'Ventas',                icon:'💰' },
   { key:'obsequios', label:'Obsequios',             icon:'🎁' },
   { key:'gastos',    label:'Gastos legalizados',    icon:'💵' },
   { key:'cierre',    label:'Detalle e impacto',     icon:'🎯' },
   { key:'ubicacion', label:'Ubicación GPS',         icon:'📍' },
+  { key:'asistentes', label:'Asistentes',           icon:'🪑' },
 ];
 
 window.abrirConstructor = function(id) {
@@ -5128,6 +5185,7 @@ function montarConstructor(a, id, conservarSeleccion) {
       if (def.key === 'gastos') return (a.gastos?.items||[]).filter(Boolean).length > 0;
       if (def.key === 'cierre') return !!(a.cierre?.descripcion || a.cierre?.impacto);
       if (def.key === 'ubicacion') return !!a.ubicacion;
+      if (def.key === 'asistentes') return (a.asistentesLista || []).filter(Boolean).length > 0;
       return false;
     })
     .map(def => ({ ...def, visible: true }));
@@ -5613,6 +5671,13 @@ window.actualizarPreview = function() {
   if (!a) return;
   a = escaparDatos(a);   // solo para pintar la vista previa
 
+  // Pie de foto: quién la tomó y dónde
+  const pieFoto = f => {
+    const punto = (f && f.punto) || a.evento?.lugar || a.evento?.ciudad || '';
+    const quien = (f && f.quien) || a.impulsor?.nombre || '';
+    return [punto, quien].filter(Boolean).join(' · ');
+  };
+
   const titulo = e(document.getElementById('cfg-titulo').value || a.evento?.nombre || 'Informe');
   const subtitulo = e(document.getElementById('cfg-subtitulo').value || 'By Grupo Helse');
   const fecha = document.getElementById('cfg-fecha').value || a.evento?.fecha || '';
@@ -5678,6 +5743,7 @@ window.actualizarPreview = function() {
           const excluded = (s.fotosExcluidas['fotos']||new Set()).has(i);
           return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-fotos-${i}" onclick="toggleFoto('fotos',${i})" data-tip="${excluded?'Clic para incluir':'Clic para excluir'}">
             <img src="${src}" alt="foto ${i+1}" loading="lazy">
+            ${pieFoto(f) ? `<span class="preview-foto-pie">${e(pieFoto(f))}</span>` : ''}
           </div>`;
         }).join('') + `</div>
         <div style="font-size:11px;color:#94A3B8;margin-top:8px;">Clic sobre una foto para incluirla/excluirla del informe</div>`;
@@ -5690,7 +5756,7 @@ window.actualizarPreview = function() {
         ${fotos.length ? `<div class="preview-foto-grid">` + fotos.map((f,i) => {
           const src = f.dataUrl||f.url||'';
           const excluded = (s.fotosExcluidas['muestreo']||new Set()).has(i);
-          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-muestreo-${i}" onclick="toggleFoto('muestreo',${i})"><img src="${src}" loading="lazy"></div>`;
+          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-muestreo-${i}" onclick="toggleFoto('muestreo',${i})"><img src="${src}" loading="lazy">${pieFoto(f) ? `<span class="preview-foto-pie">${e(pieFoto(f))}</span>` : ''}</div>`;
         }).join('') + `</div>` : ''}`;
     }
 
@@ -5705,7 +5771,7 @@ window.actualizarPreview = function() {
         ${fotos.length ? `<div class="preview-foto-grid">` + fotos.map((f,i) => {
           const src = f.dataUrl||f.url||'';
           const excluded = (s.fotosExcluidas['ventas']||new Set()).has(i);
-          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-ventas-${i}" onclick="toggleFoto('ventas',${i})"><img src="${src}" loading="lazy"></div>`;
+          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-ventas-${i}" onclick="toggleFoto('ventas',${i})"><img src="${src}" loading="lazy">${pieFoto(f) ? `<span class="preview-foto-pie">${e(pieFoto(f))}</span>` : ''}</div>`;
         }).join('') + `</div>` : ''}`;
     }
 
@@ -5720,7 +5786,7 @@ window.actualizarPreview = function() {
         ${fotos.length ? `<div class="preview-foto-grid">` + fotos.map((f,i) => {
           const src = f.dataUrl||f.url||'';
           const excluded = (s.fotosExcluidas['obsequios']||new Set()).has(i);
-          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-obsequios-${i}" onclick="toggleFoto('obsequios',${i})"><img src="${src}" loading="lazy"></div>`;
+          return `<div class="preview-foto-item${excluded?' excluded':''}" id="foto-obsequios-${i}" onclick="toggleFoto('obsequios',${i})"><img src="${src}" loading="lazy">${pieFoto(f) ? `<span class="preview-foto-pie">${e(pieFoto(f))}</span>` : ''}</div>`;
         }).join('') + `</div>` : ''}`;
     }
 
@@ -5747,6 +5813,19 @@ window.actualizarPreview = function() {
         style="display:inline-flex;align-items:center;gap:6px;color:${colorHex};font-size:13px;font-weight:600;text-decoration:none;">
         📍 Ver en Google Maps · ${a.ubicacion.lat?.toFixed(5)}, ${a.ubicacion.lng?.toFixed(5)} · ±${Math.round(a.ubicacion.accuracy||0)}m
       </a>`;
+    }
+
+    else if (sec.key === 'asistentes') {
+      const gente = (a.asistentesLista || []).filter(Boolean);
+      html += `<table class="preview-ref-table" style="--accent:${colorHex};">
+        <thead><tr><th>Nombre</th><th>Documento</th><th>Llegada</th><th>Salida</th></tr></thead>
+        <tbody>${gente.map(p => `<tr>
+          <td>${e(p.nombre || '–')}</td>
+          <td>${e(p.documento || '–')}</td>
+          <td>${e(p.horaLlegada || '–')}</td>
+          <td>${e(p.horaSalida || '–')}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
     }
 
     // Fotos que adjunta el coordinador (además de las del impulsor)
@@ -6335,6 +6414,35 @@ async function construirPPTXConstructor() {
       slide.addText(`${a.ubicacion.lat?.toFixed(5)}, ${a.ubicacion.lng?.toFixed(5)}`, {
         x:1.35, y:y + 0.12, w:6.9, h:0.6, fontSize:13, bold:true, color:'0F766E', fontFace:'Segoe UI', valign:'middle',
       });
+    }
+
+    else if (sec.key === 'asistentes') {
+      const gente = (a.asistentesLista || []).filter(Boolean).slice(0, 18);
+
+      if (gente.length) {
+        const filas = [
+          [
+            { text:'Nombre',    options:{ bold:true, color:PPT.white, fill:PPT.navy, fontSize:10 } },
+            { text:'Documento', options:{ bold:true, color:PPT.white, fill:PPT.navy, fontSize:10 } },
+            { text:'Llegada',   options:{ bold:true, color:PPT.white, fill:PPT.navy, fontSize:10, align:'center' } },
+            { text:'Salida',    options:{ bold:true, color:PPT.white, fill:PPT.navy, fontSize:10, align:'center' } },
+          ],
+          ...gente.map((p, i) => [
+            { text:String(p.nombre || '—'),    options:{ fontSize:10, color:PPT.ink, fill: i % 2 ? 'F1F5F9' : PPT.white } },
+            { text:String(p.documento || '—'), options:{ fontSize:10, color:PPT.ink, fill: i % 2 ? 'F1F5F9' : PPT.white } },
+            { text:String(p.horaLlegada || '—'), options:{ fontSize:10, color:PPT.ink, fill: i % 2 ? 'F1F5F9' : PPT.white, align:'center' } },
+            { text:String(p.horaSalida || '—'),  options:{ fontSize:10, color:PPT.ink, fill: i % 2 ? 'F1F5F9' : PPT.white, align:'center' } },
+          ]),
+        ];
+
+        slide.addTable(filas, {
+          x:0.5, y:1.35, w:12.3,
+          colW:[5.1, 3.2, 2.0, 2.0],
+          border:{ type:'solid', color:PPT.line, pt:0.5 },
+          rowH:0.28,
+          autoPage:false,
+        });
+      }
     }
   });
 
