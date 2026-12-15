@@ -7699,9 +7699,10 @@ window.exportarIngresosExcel = async function() {
       'Actividad': i.plantillaNombre || '',
       'Día': i.fecha || '',
       'Entró': horaDe(i.primerEn),
-      'Inicio jornada': horaDe(i.entradaEn),
+      // Si no hubo jornada formal, la entrada es el primer ingreso del día
+      'Inicio jornada': horaDe(i.entradaEn || i.primerEn),
       'Cierre jornada': horaDe(i.salidaEn),
-      'Horas': horasEntre(i.entradaEn, i.salidaEn) || '',
+      'Horas': horasEntre(i.entradaEn || i.primerEn, i.salidaEn) || '',
       'Registrado por': i.registradoPor?.nombre || '',
       'Envió reporte': rep ? 'Sí' : 'No',
       'Qué capturó': rep ? resumenCaptura(rep) : '',

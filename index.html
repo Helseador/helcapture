@@ -2381,6 +2381,29 @@ async function hacerLogin() {
   await cargarActividadesImpulsor();
 }
 
+// Sella la hora de salida cuando la persona termina su jornada. No frena nada
+// si falla: es solo para el reporte de personal.
+async function registrarSalida() {
+  if (!plantillaActual || !impulsor) return;
+  try {
+    const d = new Date();
+    const fecha = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const ref = db.collection('ingresos').doc(`${plantillaActual.id}_${impulsor.cedula}_${fecha}`);
+
+    await ref.set({
+      codigo: codigoActual,
+      plantillaId: plantillaActual.id,
+      plantillaNombre: plantillaActual.nombre || '',
+      cedula: impulsor.cedula,
+      nombre: impulsor.nombre,
+      fecha,
+      salidaEn: firebase.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+  } catch (e) {
+    console.warn('No se pudo registrar la salida:', e);
+  }
+}
+
 // Deja constancia de quién entró cada día. No frena la captura si falla: el
 // reporte enviado sigue llegando al panel igual.
 async function registrarIngreso(codigo, plantilla) {
@@ -2400,7 +2423,7 @@ async function registrarIngreso(codigo, plantilla) {
       nombre: impulsor.nombre,
       fecha,
       ultimoEn: sello,
-      ...(yaEstaba ? {} : { primerEn: sello }),
+      ...(yaEstaba ? {} : { primerEn: sello, entradaEn: sello }),
     }, { merge: true });
   } catch (e) {
     console.warn('No se pudo registrar el ingreso:', e);
@@ -2734,6 +2757,9 @@ async function enviarActividad(){
 }
 
 function nuevaActividad(){
+  // Antes de limpiar: si venía capturando, queda sellada la hora de salida
+  if (plantillaActual && impulsor) registrarSalida();
+
   geo=null; fotos.generales=[]; fotos.muestreo=[]; fotos.ventas=[]; fotos.obsequios=[];
   refs.ventas=[]; refs.obsequios=[]; gastos=[]; facturas=[];
   listaAsistentes=[];
