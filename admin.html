@@ -4530,6 +4530,15 @@ window.generarPDF = async function() {
         `${a.impulsor?.nombre || 'Impulsor'} · ${a.evento?.tipo || ''}`);
 
       let y = 30;
+
+      // Cada foto lleva quién la tomó y dónde; si el reporte es de una sola
+      // persona, esos datos salen del propio reporte.
+      const conAutor = lista => (lista || []).map(f =>
+        (f && typeof f === 'object')
+          ? { ...f, punto: f.punto || puntoDe(a), quien: f.quien || a.impulsor?.nombre || '' }
+          : f
+      );
+
       const datos = [
         ['Tipo', a.evento?.tipo || '–'],
         ['Fecha', fmtFecha(a.evento?.fecha)],
@@ -4560,7 +4569,7 @@ window.generarPDF = async function() {
 
       // Evidencia del evento
       if ((a.fotosGenerales || []).length) {
-        y = await pdfBloqueFotos(doc, a.fotosGenerales, y, 'Evidencia del evento');
+        y = await pdfBloqueFotos(doc, conAutor(a.fotosGenerales), y, 'Evidencia del evento');
       }
 
       // Muestreo
@@ -4568,7 +4577,7 @@ window.generarPDF = async function() {
         y = pdfSubtitulo(doc, 'Muestreo', y);
         y = pdfParrafo(doc, 'Qué se hizo', a.muestreo.descripcion, y);
         y = pdfParrafo(doc, 'Observaciones', a.muestreo.observaciones, y);
-        if ((a.muestreo.fotos || []).length) y = await pdfBloqueFotos(doc, a.muestreo.fotos, y, 'Fotos de muestreo');
+        if ((a.muestreo.fotos || []).length) y = await pdfBloqueFotos(doc, conAutor(a.muestreo.fotos), y, 'Fotos de muestreo');
       }
 
       // Ventas
@@ -4580,7 +4589,7 @@ window.generarPDF = async function() {
             refs.map(r => [r.referencia || '', String(parseInt(r.cantidad) || 0)]), y);
         }
         y = pdfParrafo(doc, 'Observaciones', a.ventas.observaciones, y);
-        if ((a.ventas.fotos || []).length) y = await pdfBloqueFotos(doc, a.ventas.fotos, y, 'Fotos de ventas');
+        if ((a.ventas.fotos || []).length) y = await pdfBloqueFotos(doc, conAutor(a.ventas.fotos), y, 'Fotos de ventas');
       }
 
       // Obsequios
@@ -4592,7 +4601,7 @@ window.generarPDF = async function() {
             refs.map(r => [r.referencia || '', String(parseInt(r.cantidad) || 0)]), y);
         }
         y = pdfParrafo(doc, 'Observaciones', a.obsequios.observaciones, y);
-        if ((a.obsequios.fotos || []).length) y = await pdfBloqueFotos(doc, a.obsequios.fotos, y, 'Fotos de obsequios');
+        if ((a.obsequios.fotos || []).length) y = await pdfBloqueFotos(doc, conAutor(a.obsequios.fotos), y, 'Fotos de obsequios');
       }
 
       // Gastos: los de la captura y los que agregó el administrador
@@ -4832,10 +4841,19 @@ async function _generarPPTX() {
 
     // ── SLIDES DE FOTOS por sección ──
     const nombre = a.evento?.nombre || 'Actividad';
-    await agregarSlidesFotos(pptx, nombre, 'Fotos del evento',  a.fotosGenerales||[]);
-    if (a.muestreo?.activo)  await agregarSlidesFotos(pptx, nombre, 'Muestreo', a.muestreo.fotos||[]);
-    if (a.ventas?.activo)    await agregarSlidesFotos(pptx, nombre, 'Ventas',   a.ventas.fotos||[]);
-    if (a.obsequios?.activo) await agregarSlidesFotos(pptx, nombre, 'Obsequios', a.obsequios.fotos||[]);
+
+    // Cada foto lleva quién la tomó y dónde: si el reporte es de una sola
+    // persona, esos datos salen del propio reporte.
+    const conAutor = lista => (lista || []).map(f =>
+      (f && typeof f === 'object')
+        ? { ...f, punto: f.punto || puntoDe(a), quien: f.quien || a.impulsor?.nombre || '' }
+        : f
+    );
+
+    await agregarSlidesFotos(pptx, nombre, 'Fotos del evento',  conAutor(a.fotosGenerales));
+    if (a.muestreo?.activo)  await agregarSlidesFotos(pptx, nombre, 'Muestreo', conAutor(a.muestreo.fotos));
+    if (a.ventas?.activo)    await agregarSlidesFotos(pptx, nombre, 'Ventas',   conAutor(a.ventas.fotos));
+    if (a.obsequios?.activo) await agregarSlidesFotos(pptx, nombre, 'Obsequios', conAutor(a.obsequios.fotos));
   }
 
   showToast('Generando archivo...', '');
