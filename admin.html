@@ -5190,12 +5190,17 @@ function montarConstructor(a, id, conservarSeleccion) {
     })
     .map(def => ({ ...def, visible: true }));
 
-  // Defaults portada
-  document.getElementById('cfg-titulo').value = a.evento?.nombre || 'Informe de actividad';
+  // Defaults portada: si se eligieron varias actividades, el título las nombra
+  const nombresSel = (a.evento?.nombresTodos && a.evento.nombresTodos.length)
+    ? a.evento.nombresTodos
+    : [a.evento?.nombre].filter(Boolean);
+
+  document.getElementById('cfg-titulo').value =
+    nombresSel.length > 1 ? nombresSel.join(' + ') : (nombresSel[0] || 'Informe de actividad');
   document.getElementById('cfg-subtitulo').value = 'By Grupo Helse';
   document.getElementById('cfg-fecha').value = a.evento?.fecha || new Date().toISOString().split('T')[0];
 
-  const nombreBase = a.evento?.nombre || 'Actividad';
+  const nombreBase = nombresSel.length > 1 ? nombresSel.join(' + ') : (nombresSel[0] || 'Actividad');
   document.getElementById('constructor-activity-name').textContent =
     id === 'multi'
       ? `${nombreBase} · ${a.registros || window._cfgSeleccion.size} registros unidos`
@@ -5256,6 +5261,12 @@ function fusionarReportes(lista) {
     evento: {
       ...(primero.evento || {}),
       asistentes: lista.reduce((s, a) => s + (parseInt(a.evento?.asistentes) || 0), 0),
+      // Todos los datos que juntó la selección, sin repetir: sirven para el
+      // informe cuando se eligen varias actividades o varios puntos.
+      nombresTodos:  [...new Set(lista.map(a => a.evento?.nombre).filter(Boolean))],
+      tiposTodos:    [...new Set(lista.map(a => a.evento?.tipo).filter(Boolean))],
+      lugaresTodos:  [...new Set(lista.map(a => a.evento?.lugar).filter(Boolean))],
+      ciudadesTodas: [...new Set(lista.map(a => a.evento?.ciudad).filter(Boolean))],
     },
     ubicacion: primero.ubicacion || null,
 
@@ -5692,9 +5703,11 @@ window.actualizarPreview = function() {
     <div class="preview-cover-title">${titulo}</div>
     <div class="preview-cover-sub">${subtitulo}</div>
     <div class="preview-cover-meta">
-      ${a.evento?.tipo ? `<div class="preview-cover-meta-item"><span>Tipo</span>${a.evento.tipo}</div>` : ''}
+      ${(a.evento?.tiposTodos?.length ? a.evento.tiposTodos : [a.evento?.tipo].filter(Boolean))
+        .map(t => `<div class="preview-cover-meta-item"><span>Tipo</span>${e(t)}</div>`).join('')}
       ${fecha ? `<div class="preview-cover-meta-item"><span>Fecha</span>${fmtFecha(fecha)}</div>` : ''}
-      ${a.evento?.lugar ? `<div class="preview-cover-meta-item"><span>Lugar</span>${a.evento.lugar}</div>` : ''}
+      ${(a.evento?.lugaresTodos?.length ? a.evento.lugaresTodos : [a.evento?.lugar].filter(Boolean))
+        .map(l => `<div class="preview-cover-meta-item"><span>Lugar</span>${e(l)}</div>`).join('')}
       ${a.evento?.asistentes ? `<div class="preview-cover-meta-item"><span>Asistentes</span>${a.evento.asistentes}</div>` : ''}
     </div>
   </div>`;
@@ -5727,10 +5740,16 @@ window.actualizarPreview = function() {
 
     // Contenido por sección
     if (sec.key === 'general') {
+      const nombres  = (a.evento?.nombresTodos  && a.evento.nombresTodos.length)  ? a.evento.nombresTodos  : [a.evento?.nombre].filter(Boolean);
+      const tipos    = (a.evento?.tiposTodos    && a.evento.tiposTodos.length)    ? a.evento.tiposTodos    : [a.evento?.tipo].filter(Boolean);
+      const lugares  = (a.evento?.lugaresTodos  && a.evento.lugaresTodos.length)  ? a.evento.lugaresTodos  : [a.evento?.lugar].filter(Boolean);
+      const ciudades = (a.evento?.ciudadesTodas && a.evento.ciudadesTodas.length) ? a.evento.ciudadesTodas : [a.evento?.ciudad].filter(Boolean);
+
       html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
-        <div><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Tipo de evento</div><div style="font-weight:600;">${a.evento?.tipo||'–'}</div></div>
+        <div style="grid-column:1 / -1;"><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Actividad</div><div style="font-weight:600;">${nombres.length ? nombres.map(e).join(' · ') : '–'}</div></div>
+        <div><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Tipo de evento</div><div style="font-weight:600;">${tipos.length ? tipos.map(e).join(' · ') : '–'}</div></div>
         <div><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Fecha</div><div style="font-weight:600;">${fmtFecha(a.evento?.fecha)}</div></div>
-        <div><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Lugar</div><div style="font-weight:600;">${a.evento?.lugar||'–'}</div></div>
+        <div style="grid-column:1 / -1;"><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Lugar${ciudades.length > 1 ? 'es' : ''}</div><div style="font-weight:600;">${lugares.length ? lugares.map(e).join(' · ') : '–'}${ciudades.length ? ` <span style="font-weight:400;color:#94A3B8;">(${ciudades.map(e).join(', ')})</span>` : ''}</div></div>
         <div><div style="font-size:10px;font-weight:700;color:#94A3B8;text-transform:uppercase;margin-bottom:3px;">Asistentes</div><div style="font-weight:600;">${a.evento?.asistentes||0}</div></div>
       </div>`;
     }
@@ -6192,7 +6211,17 @@ async function construirPPTXConstructor() {
     fontFace:'Segoe UI', valign:'top', lineSpacingMultiple:0.95,
   });
 
-  const meta = [a.evento?.tipo, fmtFecha(fecha), a.evento?.lugar, a.evento?.ciudad].filter(Boolean).join('   ·   ');
+  // Si se eligieron varias actividades o varias sedes, la portada las nombra todas
+  const tiposCover = (a.evento?.tiposTodos && a.evento.tiposTodos.length) ? a.evento.tiposTodos : [a.evento?.tipo].filter(Boolean);
+  const lugaresCover = (a.evento?.lugaresTodos && a.evento.lugaresTodos.length) ? a.evento.lugaresTodos : [a.evento?.lugar].filter(Boolean);
+  const ciudadesCover = (a.evento?.ciudadesTodas && a.evento.ciudadesTodas.length) ? a.evento.ciudadesTodas : [a.evento?.ciudad].filter(Boolean);
+
+  const meta = [
+    tiposCover.join(' / '),
+    fmtFecha(fecha),
+    lugaresCover.length ? lugaresCover.join(' · ') : '',
+    ciudadesCover.join(', '),
+  ].filter(Boolean).join('   ·   ');
   if (meta) {
     cover.addText(meta, {
       x:0.85, y:4.25, w:11, h:0.5, fontSize:13, color:'CBD5E1', fontFace:'Segoe UI',
