@@ -4850,16 +4850,18 @@ async function _generarPPTX() {
     if (a.cierre?.descripcion) {
       slide.addText('Descripción', { x:0.3, y:ty, w:12.5, h:0.3, fontSize:11, bold:true, color: TEAL2 });
       ty += 0.3;
-      const lines = a.cierre.descripcion.length > 300 ? a.cierre.descripcion.slice(0,297)+'...' : a.cierre.descripcion;
-      slide.addText(lines, { x:0.3, y:ty, w:12.5, h:0.9, fontSize:10, color: GRAY, wrap:true });
-      ty += 1.0;
+      const texto = a.cierre.descripcion.length > 300 ? a.cierre.descripcion.slice(0,297)+'...' : a.cierre.descripcion;
+      const alto = Math.max(0.5, Math.ceil(String(texto).length / 110) * 0.2);
+      slide.addText(texto, { x:0.3, y:ty, w:12.5, h:alto, fontSize:10, color: GRAY, wrap:true, valign:'top' });
+      ty += alto + 0.12;
     }
     if (a.cierre?.impacto) {
       slide.addText('Impacto', { x:0.3, y:ty, w:12.5, h:0.3, fontSize:11, bold:true, color: TEAL2 });
       ty += 0.3;
-      const lines = a.cierre.impacto.length > 300 ? a.cierre.impacto.slice(0,297)+'...' : a.cierre.impacto;
-      slide.addText(lines, { x:0.3, y:ty, w:12.5, h:0.9, fontSize:10, color: GRAY, wrap:true });
-      ty += 1.0;
+      const texto = a.cierre.impacto.length > 300 ? a.cierre.impacto.slice(0,297)+'...' : a.cierre.impacto;
+      const alto = Math.max(0.5, Math.ceil(String(texto).length / 110) * 0.2);
+      slide.addText(texto, { x:0.3, y:ty, w:12.5, h:alto, fontSize:10, color: GRAY, wrap:true, valign:'top' });
+      ty += alto + 0.12;
     }
     if (a.cierre?.personasImpactadas) {
       slide.addText(`Personas impactadas: ${a.cierre.personasImpactadas}`, { x:0.3, y:ty, w:12.5, h:0.35, fontSize:10, color: TEAL2, italic:true });
@@ -6392,10 +6394,13 @@ async function construirPPTXConstructor() {
 
     else if (sec.key === 'muestreo') {
       if (a.muestreo?.descripcion) {
-        slide.addText(a.muestreo.descripcion, {
-          x:0.5, y, w:12.3, h:0.9, fontSize:12, color:'334155', fontFace:'Segoe UI', wrap:true,
+        const texto = String(a.muestreo.descripcion);
+        const alto = Math.min(2.6, Math.max(0.4, Math.ceil(texto.length / 100) * 0.22));
+
+        slide.addText(texto, {
+          x:0.5, y, w:12.3, h:alto, fontSize:12, color:'334155', fontFace:'Segoe UI', wrap:true, valign:'top',
         });
-        y += 1;
+        y += alto + 0.12;
       }
       const fotos = (a.muestreo?.fotos || [])
         .filter((_, i) => !(s.fotosExcluidas['muestreo'] || new Set()).has(i))
@@ -6404,7 +6409,7 @@ async function construirPPTXConstructor() {
           pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
         }))
         .filter(x => x.data);
-      fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:4.4, cols:3, max:6 });
+      fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:Math.max(1.8, 6.6 - y), cols:3, max:6 });
     }
 
     else if (sec.key === 'gastos') {
@@ -6447,18 +6452,34 @@ async function construirPPTXConstructor() {
         ['Observaciones', a.cierre?.observaciones],
       ].filter(([, v]) => v && String(v).trim());
 
+      // El texto puede ser largo: se mide y, si no cabe, sigue en otra lámina.
+      // Así nada queda montado ni cortado.
+      let lienzo = slide;
+      let altoLab = 1.40;
+
       bloques.forEach(([etiqueta, valor]) => {
-        if (y > 6.3) return;
-        slide.addShape(pptx.ShapeType.rect, { x:0.5, y:y + 0.06, w:0.07, h:0.26, fill:{ color:acento } });
-        slide.addText(etiqueta, {
-          x:0.7, y, w:11.9, h:0.3, fontSize:11, bold:true, color:PPT.navy, fontFace:'Segoe UI', charSpacing:0.5,
+        const texto = String(valor);
+        const lineas = Math.max(1, Math.ceil(texto.length / 105));
+        const alto = Math.min(4.9, Math.max(0.45, lineas * 0.235));
+
+        if (altoLab + 0.42 + alto > 6.85) {
+          const cont = pptx.addSlide();
+          cont.background = { color: PPT.white };
+          slideCabecera(pptx, cont, sec.icon, `${sec.label} (continuación)`, logo, pagina++);
+          lienzo = cont;
+          altoLab = 1.40;
+        }
+
+        lienzo.addShape(pptx.ShapeType.rect, { x:0.5, y:altoLab + 0.06, w:0.07, h:0.26, fill:{ color:acento } });
+        lienzo.addText(etiqueta, {
+          x:0.7, y:altoLab, w:11.9, h:0.3, fontSize:11, bold:true, color:PPT.navy, fontFace:'Segoe UI', charSpacing:0.5,
         });
-        const alto = Math.min(1.35, Math.max(0.5, String(valor).length / 120));
-        slide.addText(String(valor), {
-          x:0.7, y:y + 0.32, w:11.9, h:alto, fontSize:11.5, color:'334155', fontFace:'Segoe UI',
+        lienzo.addText(texto, {
+          x:0.7, y:altoLab + 0.32, w:11.9, h:alto, fontSize:11, color:'334155', fontFace:'Segoe UI',
           wrap:true, valign:'top', lineSpacingMultiple:1.15,
         });
-        y += 0.42 + alto;
+
+        altoLab += 0.42 + alto;
       });
     }
 
