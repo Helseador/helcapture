@@ -6146,7 +6146,11 @@ function fotosEnRejilla(pptx, slide, fotos, opts) {
   // Que las filas quepan en el alto disponible y no pisen el pie de página
   const alto = Math.min(ancho * 0.72, (h - gap * (filas - 1)) / filas);
 
-  lista.forEach((data, i) => {
+  lista.forEach((foto, i) => {
+    // Puede venir solo la imagen o la imagen con su pie (punto · autor)
+    const data = (foto && typeof foto === 'object') ? foto.data : foto;
+    const pie  = (foto && typeof foto === 'object') ? foto.pie : '';
+
     if (!data) return;
     const cx = x + (i % cols) * (ancho + gap);
     const cy = y + Math.floor(i / cols) * (alto + gap);
@@ -6156,6 +6160,14 @@ function fotosEnRejilla(pptx, slide, fotos, opts) {
         x:cx, y:cy, w:ancho, h:alto, fill:{ color:PPT.white, transparency:100 },
         line:{ color:'D8E0EC', width:0.75 },
       });
+
+      if (pie) {
+        slide.addText(pie, {
+          x:cx, y:cy + alto - 0.24, w:ancho, h:0.24,
+          fontSize:7.5, color:'64748B', align:'center', fontFace:'Segoe UI',
+          fill:{ color:'FFFFFF', transparency:15 },
+        });
+      }
     } catch (e) { /* imagen dañada: se omite */ }
   });
 
@@ -6234,7 +6246,13 @@ async function construirPPTXConstructor() {
   cover.addText(subtitulo, {
     x:0.85, y:6.78, w:8, h:0.5, fontSize:13, bold:true, color:PPT.white, fontFace:'Segoe UI', valign:'middle',
   });
-  cover.addText(a.esGrupo ? `Equipo de ${a.registros} impulsores` : `Capturado por ${a.impulsor?.nombre || 'el equipo'}`, {
+  // Personas distintas, no reportes repetidos
+  const gentePortada = new Set((a.impulsores || []).map(x => x?.nombre || x?.cedula).filter(Boolean));
+  const equipoTxt = a.esGrupo
+    ? `Equipo de ${gentePortada.size || a.registros} persona${(gentePortada.size || a.registros) === 1 ? '' : 's'} · ${a.registros} reporte${a.registros === 1 ? '' : 's'}`
+    : `Capturado por ${a.impulsor?.nombre || 'el equipo'}`;
+
+  cover.addText(equipoTxt, {
     x:8.5, y:6.78, w:4, h:0.5, fontSize:11, color:'CBD5E1', align:'right', fontFace:'Segoe UI', valign:'middle',
   });
 
@@ -6352,8 +6370,11 @@ async function construirPPTXConstructor() {
 
       const fotos = (src?.fotos || [])
         .filter((_, i) => !(s.fotosExcluidas[sec.key] || new Set()).has(i))
-        .map(f => f.dataUrl || b64Map.get(f.url))
-        .filter(Boolean);
+        .map(f => ({
+          data: f.dataUrl || b64Map.get(f.url),
+          pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
+        }))
+        .filter(x => x.data);
 
       fotosEnRejilla(pptx, slide, fotos, { x:7.1, y, w:5.7, h:5.1, cols:2, max:4 });
     }
@@ -6361,8 +6382,11 @@ async function construirPPTXConstructor() {
     else if (sec.key === 'fotos') {
       const fotos = (a.fotosGenerales || [])
         .filter((_, i) => !(s.fotosExcluidas['fotos'] || new Set()).has(i))
-        .map(f => f.dataUrl || b64Map.get(f.url))
-        .filter(Boolean);
+        .map(f => ({
+          data: f.dataUrl || b64Map.get(f.url),
+          pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
+        }))
+        .filter(x => x.data);
       fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:5.3, cols:3, max:6 });
     }
 
@@ -6375,8 +6399,11 @@ async function construirPPTXConstructor() {
       }
       const fotos = (a.muestreo?.fotos || [])
         .filter((_, i) => !(s.fotosExcluidas['muestreo'] || new Set()).has(i))
-        .map(f => f.dataUrl || b64Map.get(f.url))
-        .filter(Boolean);
+        .map(f => ({
+          data: f.dataUrl || b64Map.get(f.url),
+          pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
+        }))
+        .filter(x => x.data);
       fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:4.4, cols:3, max:6 });
     }
 
