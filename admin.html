@@ -6302,14 +6302,20 @@ async function construirPPTXConstructor() {
 
   // Quién participó
   const personas = a.esGrupo ? (a.impulsores || []) : (a.impulsor ? [a.impulsor] : []);
-  if (personas.length) {
+  const nombresGente = [...new Set(personas.map(p => p?.nombre).filter(Boolean))];
+  if (nombresGente.length) {
     const y = 1.45 + Math.ceil(tarjetas.length / porFila) * (altoT + 0.3) + 0.1;
     if (y < 6.4) {
       resumen.addText('Equipo', {
         x:0.5, y, w:3, h:0.3, fontSize:11, bold:true, color:acento, fontFace:'Segoe UI', charSpacing:1,
       });
-      resumen.addText(personas.map(p => p?.nombre).filter(Boolean).join('   ·   '), {
-        x:0.5, y:y + 0.32, w:12.3, h:0.4, fontSize:12, color:PPT.ink, fontFace:'Segoe UI',
+
+      const textoEquipo = nombresGente.join('   ·   ');
+      const altoEquipo = Math.min(1.4, Math.max(0.4, Math.ceil(textoEquipo.length / 110) * 0.24));
+
+      resumen.addText(textoEquipo, {
+        x:0.5, y:y + 0.32, w:12.3, h:altoEquipo, fontSize:12, color:PPT.ink, fontFace:'Segoe UI',
+        wrap:true, valign:'top',
       });
     }
   }
@@ -6394,22 +6400,73 @@ async function construirPPTXConstructor() {
 
     else if (sec.key === 'muestreo') {
       if (a.muestreo?.descripcion) {
-        const texto = String(a.muestreo.descripcion);
-        const alto = Math.min(2.6, Math.max(0.4, Math.ceil(texto.length / 100) * 0.22));
+        // Igual que el cierre: un párrafo por persona y, si no cabe, otra lámina
+        let lienzo = slide;
+        let altoTxt = 1.35;
 
-        slide.addText(texto, {
-          x:0.5, y, w:12.3, h:alto, fontSize:12, color:'334155', fontFace:'Segoe UI', wrap:true, valign:'top',
+        const nueva = () => {
+          const cont = pptx.addSlide();
+          cont.background = { color: PPT.white };
+          slideCabecera(pptx, cont, sec.icon, `${sec.label} (continuación)`, logo, pagina++);
+          lienzo = cont;
+          altoTxt = 1.35;
+        };
+
+        const partes = String(a.muestreo.descripcion)
+          .split(a.esGrupo ? /\n\s*\n/ : /^$/)
+          .map(x => x.trim())
+          .filter(Boolean);
+
+        partes.forEach(parte => {
+          const corte = parte.match(/^([^:\n]{1,70}):\s*([\s\S]+)$/);
+          const quien = corte ? corte[1] : '';
+          const cuerpo = corte ? corte[2] : parte;
+
+          const lineas = Math.max(1, Math.ceil(cuerpo.length / 92));
+          const alto = Math.min(4.2, Math.max(0.34, lineas * 0.215 + 0.06));
+
+          if (altoTxt + (quien ? 0.28 : 0) + alto > 6.45) nueva();
+
+          if (quien) {
+            lienzo.addText(quien, {
+              x:0.5, y:altoTxt, w:12.3, h:0.28, fontSize:10.5, bold:true, color:'0F766E', fontFace:'Segoe UI',
+            });
+            altoTxt += 0.28;
+          }
+
+          lienzo.addText(cuerpo, {
+            x:0.5, y:altoTxt, w:12.3, h:alto, fontSize:10.5, color:'334155', fontFace:'Segoe UI',
+            wrap:true, valign:'top', lineSpacingMultiple:1.2,
+          });
+
+          altoTxt += alto + 0.16;
         });
-        y += alto + 0.12;
+
+        altoTxt += 0.12;
+
+        const fotos = (a.muestreo?.fotos || [])
+          .filter((_, i) => !(s.fotosExcluidas['muestreo'] || new Set()).has(i))
+          .map(f => ({
+            data: f.dataUrl || b64Map.get(f.url),
+            pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
+          }))
+          .filter(x => x.data);
+
+        if (fotos.length) {
+          if (altoTxt + 1.8 > 6.5) nueva();
+          fotosEnRejilla(pptx, lienzo, fotos, { x:0.5, y:altoTxt, w:12.3, h:Math.max(1.6, 6.55 - altoTxt), cols:3, max:6 });
+        }
       }
-      const fotos = (a.muestreo?.fotos || [])
-        .filter((_, i) => !(s.fotosExcluidas['muestreo'] || new Set()).has(i))
-        .map(f => ({
-          data: f.dataUrl || b64Map.get(f.url),
-          pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
-        }))
-        .filter(x => x.data);
-      fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:Math.max(1.8, 6.6 - y), cols:3, max:6 });
+      else {
+        const fotos = (a.muestreo?.fotos || [])
+          .filter((_, i) => !(s.fotosExcluidas['muestreo'] || new Set()).has(i))
+          .map(f => ({
+            data: f.dataUrl || b64Map.get(f.url),
+            pie: [f.punto || puntoDe(a), f.quien || a.impulsor?.nombre].filter(Boolean).join(' · '),
+          }))
+          .filter(x => x.data);
+        fotosEnRejilla(pptx, slide, fotos, { x:0.5, y, w:12.3, h:Math.max(1.8, 6.6 - y), cols:3, max:6 });
+      }
     }
 
     else if (sec.key === 'gastos') {
@@ -6452,34 +6509,62 @@ async function construirPPTXConstructor() {
         ['Observaciones', a.cierre?.observaciones],
       ].filter(([, v]) => v && String(v).trim());
 
-      // El texto puede ser largo: se mide y, si no cabe, sigue en otra lámina.
-      // Así nada queda montado ni cortado.
+      // Cada persona se muestra como su propio párrafo, con su nombre aparte,
+      // y el bloque se reparte en varias láminas antes que apretarse.
       let lienzo = slide;
-      let altoLab = 1.40;
+      let altoLab = 1.35;
+
+      const nuevaLamina = () => {
+        const cont = pptx.addSlide();
+        cont.background = { color: PPT.white };
+        slideCabecera(pptx, cont, sec.icon, `${sec.label} (continuación)`, logo, pagina++);
+        lienzo = cont;
+        altoLab = 1.35;
+      };
 
       bloques.forEach(([etiqueta, valor]) => {
-        const texto = String(valor);
-        const lineas = Math.max(1, Math.ceil(texto.length / 105));
-        const alto = Math.min(4.9, Math.max(0.45, lineas * 0.235));
+        // "Nombre: texto" de cada persona, un párrafo por persona.
+        // Si el reporte es de una sola persona, el texto va tal cual.
+        const partes = (a.esGrupo ? String(valor) : String(valor))
+          .split(a.esGrupo ? /\n\s*\n/ : /^$/)
+          .map(x => x.trim())
+          .filter(Boolean);
 
-        if (altoLab + 0.42 + alto > 6.85) {
-          const cont = pptx.addSlide();
-          cont.background = { color: PPT.white };
-          slideCabecera(pptx, cont, sec.icon, `${sec.label} (continuación)`, logo, pagina++);
-          lienzo = cont;
-          altoLab = 1.40;
-        }
+        if (altoLab + 0.65 > 6.45) nuevaLamina();
 
         lienzo.addShape(pptx.ShapeType.rect, { x:0.5, y:altoLab + 0.06, w:0.07, h:0.26, fill:{ color:acento } });
         lienzo.addText(etiqueta, {
-          x:0.7, y:altoLab, w:11.9, h:0.3, fontSize:11, bold:true, color:PPT.navy, fontFace:'Segoe UI', charSpacing:0.5,
+          x:0.7, y:altoLab, w:11.9, h:0.3, fontSize:11.5, bold:true, color:PPT.navy, fontFace:'Segoe UI', charSpacing:0.5,
         });
-        lienzo.addText(texto, {
-          x:0.7, y:altoLab + 0.32, w:11.9, h:alto, fontSize:11, color:'334155', fontFace:'Segoe UI',
-          wrap:true, valign:'top', lineSpacingMultiple:1.15,
+        altoLab += 0.46;
+
+        partes.forEach(parte => {
+          const corte = parte.match(/^([^:\n]{1,70}):\s*([\s\S]+)$/);
+          const quien = corte ? corte[1] : '';
+          const cuerpo = corte ? corte[2] : parte;
+
+          const lineas = Math.max(1, Math.ceil(cuerpo.length / 92));
+          const alto = Math.min(4.4, Math.max(0.34, lineas * 0.215 + 0.06));
+
+          // Si esta persona no cabe, se va completa a la siguiente lámina
+          if (altoLab + (quien ? 0.28 : 0) + alto > 6.45) nuevaLamina();
+
+          if (quien) {
+            lienzo.addText(quien, {
+              x:0.7, y:altoLab, w:11.9, h:0.28, fontSize:10.5, bold:true, color:'0F766E', fontFace:'Segoe UI',
+            });
+            altoLab += 0.28;
+          }
+
+          lienzo.addText(cuerpo, {
+            x:0.7, y:altoLab, w:11.9, h:alto, fontSize:10.5, color:'334155', fontFace:'Segoe UI',
+            wrap:true, valign:'top', lineSpacingMultiple:1.2,
+          });
+
+          altoLab += alto + 0.18;
         });
 
-        altoLab += 0.42 + alto;
+        altoLab += 0.14;
       });
     }
 
